@@ -125,6 +125,11 @@ difference of more than 25% between blocks is flagged.
   time in the table. Loads and reps come from the density ladder when its
   pinned time is that target; otherwise the session restarts at the target
   from the curve's load, and the ladder re-pins there.
+- 2026-11-30, second sets: in block B, A1 added a second set to five Micro
+  sessions (Nov 10, 16, 22, 27 and 29); Crusher and Prime stayed at one set.
+  To keep the blocks comparable, block A follows the same practice (A1). Set
+  1's opener is unaffected; the extra sets count as exposure and background
+  load.
 - **Warm-up Peak Tests** continue unchanged (A1 runs them on Crusher and
   Micro at essentially every warm-up, before climbing), so max exposure is
   identical across blocks; their frequency is recorded. Block A adds
@@ -198,6 +203,11 @@ Per athlete (pseudonymous) and pooled; descriptive; aggregates only.
   shows how much a four-week window moves without an emphasis.
 - **Secondary:** shape-specific change after subtracting the athlete's
   overall balanced-score change.
+- 2026-11-30, rebound check: block A follows block B directly, with no
+  recovery week (A1 expects the shorter holds to be lighter). Recovery from
+  block B's fatigue would read as block A gains, so block A's first week of
+  Peak Tests and openers is also reported separately. The reverse pair (A-B)
+  would separate order effects.
 - Hands weigh equally; each grip is reported separately.
 - **Days since the grip's last session** is a covariate for each opener.
 - **Same-day climbing** is a covariate. Nathan's history cannot estimate it
