@@ -1,5 +1,6 @@
 import { effectiveLoad, isOpenerRep } from "./load.js";
 import { isCapacityEvidenceRep } from "./forceRecording.js";
+import { SHORTFALL_TOL } from "./prescription.js";
 import { zoneOf } from "./zones.js";
 
 function mean(values) {
@@ -20,10 +21,22 @@ function numeric(values) {
   return values.map(Number).filter(value => Number.isFinite(value) && value > 0);
 }
 
-// Build newest-first, workout-by-workout comparisons for one grip and
-// prescribed zone. Zone membership uses the session's median target
-// duration; the opening hold's actual zone is reported separately so an
-// under-hit Endurance workout remains visible as an Endurance prescription.
+// The zone a session's measured data belongs to: where its opening hold
+// landed, not what was prescribed. A small miss (within SHORTFALL_TOL of the
+// target, the threshold progression also uses) still counts as the prescribed
+// zone; a hold that ran past its target counts where it ended.
+export function landedZone(targetS, openingActualS) {
+  if (!(openingActualS > 0)) return null;
+  const smallMiss = targetS > 0 && openingActualS < targetS
+    && openingActualS >= targetS * SHORTFALL_TOL;
+  return zoneOf(smallMiss ? targetS : openingActualS);
+}
+
+// Build newest-first, session-by-session comparisons for one grip and zone.
+// Sessions are grouped by where the opening hold landed (landedZone), so a
+// 220 s prescription held for 29 s is power data, not an endurance session.
+// The prescribed zone is reported separately (prescribedZoneKey) so adherence
+// stays visible without being confused with the measurement.
 export function buildZoneSessionHistory(history, {
   grip,
   zoneKey,
@@ -56,7 +69,7 @@ export function buildZoneSessionHistory(history, {
       reps.map(rep => rep.target_duration || rep.actual_time_s)
     );
     const targetS = median(targetDurations);
-    if (!(targetS > 0) || zoneOf(targetS) !== zoneKey) continue;
+    if (!(targetS > 0)) continue;
 
     const openers = reps.filter(isOpenerRep);
     const comparisonReps = openers.length > 0 ? openers : reps.filter(r => r.failure_valid !== false).slice(0, 1);
@@ -65,6 +78,7 @@ export function buildZoneSessionHistory(history, {
       measuredOnly ? rep.avg_force_kg : effectiveLoad(rep)
     )));
     if (!(openingActualS > 0) || !(openingLoadKg > 0)) continue;
+    if (landedZone(targetS, openingActualS) !== zoneKey) continue;
 
     const hands = [...new Set(reps.map(rep => rep.hand).filter(hand => hand === "L" || hand === "R"))];
     const tutS = reps.reduce((sum, rep) => sum + (Number(rep.actual_time_s) || 0), 0);
@@ -82,6 +96,7 @@ export function buildZoneSessionHistory(history, {
       ) || null,
       grip,
       zoneKey,
+      prescribedZoneKey: zoneOf(targetS),
       outcomeZoneKey: zoneOf(openingActualS),
       targetS,
       openingActualS,
@@ -106,6 +121,11 @@ export function buildZoneSessionHistory(history, {
       : null;
     sessions[index].ratioDelta = previous
       ? sessions[index].ratio - previous.ratio
+      : null;
+    // Prescriptions can differ within a zone, so the data comparison is the
+    // opening hold's time, not its percentage of each session's target.
+    sessions[index].actualDeltaS = previous
+      ? sessions[index].openingActualS - previous.openingActualS
       : null;
   }
 

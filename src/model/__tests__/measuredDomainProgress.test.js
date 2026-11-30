@@ -88,14 +88,27 @@ test("uses the latest similar-force repeat to compare hold time", () => {
   const progress = buildMeasuredDomainProgress([
     rep("old", "2026-06-01", 70, 62, 10),
     rep("middle", "2026-07-01", 70, 80, 10.2),
-    rep("latest", "2026-08-01", 70, 92, 10.4),
+    rep("latest", "2026-08-01", 70, 88, 10.4),
   ], { grip: "Micro", handView: "L" });
 
   expect(progress.domains.find(item => item.key === "power_strength").comparison).toMatchObject({
     type: "fixed_force",
     anchorForceKg: 10.2,
     earlier: { date: "2026-06-01", forceKg: 10, durationS: 62 },
-    latest: { date: "2026-08-01", forceKg: 10.4, durationS: 92 },
+    latest: { date: "2026-08-01", forceKg: 10.4, durationS: 88 },
+  });
+});
+
+test("an opening hold that ran into another zone is compared there", () => {
+  const progress = buildMeasuredDomainProgress([
+    rep("strength", "2026-06-01", 115, 120, 10),
+    rep("overshoot", "2026-08-01", 70, 118, 10.2),
+  ], { grip: "Micro", handView: "L" });
+
+  expect(progress.domains.find(item => item.key === "power_strength").sessions).toBe(0);
+  expect(progress.domains.find(item => item.key === "strength").comparison).toMatchObject({
+    earlier: { date: "2026-06-01", durationS: 120 },
+    latest: { date: "2026-08-01", durationS: 118 },
   });
 });
 

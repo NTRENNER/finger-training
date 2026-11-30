@@ -123,7 +123,7 @@ export function ZoneSessionHistoryModal({
             <div style={{ color: C.muted, fontSize: 10, marginTop: 4 }}>
               {sessions.length > 0
                 ? `${sessions.length} session${sessions.length === 1 ? "" : "s"} · ${formatDate(oldest)} to ${formatDate(newest)}`
-                : "No sessions prescribed in this zone"}
+                : "No sessions landed in this zone"}
             </div>
           </div>
           <button
@@ -149,19 +149,19 @@ export function ZoneSessionHistoryModal({
 
         {sessions.length === 0 ? (
           <div style={{ color: C.muted, fontSize: 12, padding: "28px 16px", textAlign: "center" }}>
-            No {zone.label.toLowerCase()} workouts match this grip, hand, and date.
+            No {zone.label.toLowerCase()} sessions match this grip, hand, and date.
           </div>
         ) : (
           <div style={{ padding: "0 16px 8px" }}>
             {sessions.map((session, index) => {
               const ratioPct = Math.round(session.ratio * 100);
               const ratioColor = ratioPct >= 100 ? C.green : ratioPct >= 90 ? C.orange : C.red;
-              const outcome = ZONE6.find(item => item.key === session.outcomeZoneKey);
+              const prescribed = ZONE6.find(item => item.key === session.prescribedZoneKey);
               const loadDelta = Number.isFinite(session.loadDeltaKg)
                 ? signed(toDisp(session.loadDeltaKg, unit), ` ${unit} vs prior`)
                 : "First session in zone";
-              const ratioDelta = Number.isFinite(session.ratioDelta)
-                ? signed(session.ratioDelta * 100, "pp vs prior")
+              const timeDelta = Number.isFinite(session.actualDeltaS)
+                ? signed(session.actualDeltaS, "s vs prior")
                 : "No prior comparison";
 
               return (
@@ -185,9 +185,9 @@ export function ZoneSessionHistoryModal({
                       {session.sessionStartedAt ? ` · ${fmtClock(session.sessionStartedAt)}` : ""}
                     </span>
                     <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                      {outcome && outcome.key !== zone.key && (
-                        <span style={{ color: outcome.color, fontSize: 9, whiteSpace: "nowrap" }}>
-                          Opened in {outcome.short}
+                      {prescribed && prescribed.key !== zone.key && (
+                        <span style={{ color: prescribed.color, fontSize: 9, whiteSpace: "nowrap" }}>
+                          Prescribed {prescribed.short}
                         </span>
                       )}
                       {index === 0 && (
@@ -219,7 +219,7 @@ export function ZoneSessionHistoryModal({
                     <Metric
                       label="Opening rep"
                       value={`${formatSeconds(session.openingActualS)} / ${formatSeconds(session.targetS)}s`}
-                      detail={`${ratioPct}% target · ${ratioDelta}`}
+                      detail={`${ratioPct}% target · ${timeDelta}`}
                       color={ratioColor}
                     />
                     <Metric
@@ -241,7 +241,7 @@ export function ZoneSessionHistoryModal({
           lineHeight: 1.4,
           padding: "9px 16px 11px",
         }}>
-          Opening rep is the mean first fresh rep for the selected hand view. Changes compare with the previous workout prescribed in this zone.
+          Sessions are listed where the opening rep landed; a miss within 5% of the target stays in the prescribed zone. Opening rep is the mean first fresh rep for the selected hand view. Changes compare with the previous session in this zone.
           {measuredOnly ? " Only valid measured-force workouts are included." : ""}
         </div>
       </div>

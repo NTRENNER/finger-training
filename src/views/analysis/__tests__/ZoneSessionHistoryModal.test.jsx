@@ -38,23 +38,22 @@ test("shows newest-first session comparisons and closes", () => {
   expect(screen.getByText("11.0 kg")).toBeInTheDocument();
   expect(screen.getByText("230 / 220s")).toBeInTheDocument();
   expect(screen.getByText(/\+1 kg vs prior/)).toBeInTheDocument();
-  expect(screen.getByText(/\+18\.2pp vs prior/)).toBeInTheDocument();
+  expect(screen.getByText(/\+40s vs prior/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Close zone history" }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-test("reports when the opening hold landed in a different zone", () => {
-  render(
-    <ZoneSessionHistoryModal
-      history={[rep("under", "2026-07-24", 165, 10)]}
-      grip="Crusher"
-      zoneKey="endurance"
-      unit="kg"
-      onClose={() => {}}
-    />
+test("lists a session where its opening hold landed and labels a different prescription", () => {
+  const history = [rep("under", "2026-07-24", 165, 10)];
+  const view = render(
+    <ZoneSessionHistoryModal history={history} grip="Crusher" zoneKey="strength_endurance" unit="kg" onClose={() => {}} />
   );
 
-  expect(screen.getByText("Opened in Str/End")).toBeInTheDocument();
+  expect(screen.getByText("Prescribed End")).toBeInTheDocument();
   expect(screen.getByText(/75% target/)).toBeInTheDocument();
+  view.unmount();
+
+  render(<ZoneSessionHistoryModal history={history} grip="Crusher" zoneKey="endurance" unit="kg" onClose={() => {}} />);
+  expect(screen.getByText("No sessions landed in this zone")).toBeInTheDocument();
 });

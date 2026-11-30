@@ -43,17 +43,45 @@ test("groups prescribed-zone sessions and reports workout-to-workout changes", (
   expect(sessions[1].loadDeltaKg).toBeNull();
 });
 
-test("keeps an under-hit workout in its prescribed zone and reports the actual landing", () => {
-  const sessions = buildZoneSessionHistory([
-    rep("end", "2026-07-24", 220, 165, 12),
-  ], {
-    grip: "Crusher",
-    zoneKey: "endurance",
-  });
+test("an under-hit workout belongs to the zone its opening hold reached", () => {
+  const history = [rep("end", "2026-07-24", 220, 165, 12)];
 
+  expect(buildZoneSessionHistory(history, { grip: "Crusher", zoneKey: "endurance" })).toHaveLength(0);
+  const sessions = buildZoneSessionHistory(history, { grip: "Crusher", zoneKey: "strength_endurance" });
   expect(sessions).toHaveLength(1);
-  expect(sessions[0].zoneKey).toBe("endurance");
-  expect(sessions[0].outcomeZoneKey).toBe("strength_endurance");
+  expect(sessions[0]).toMatchObject({ zoneKey: "strength_endurance", prescribedZoneKey: "endurance" });
+});
+
+// Nathan's Micro endurance prescriptions, Jul 2 to Nov 19 2026: the 220 s
+// workouts he held for 29 s and 160 s are power and strength-endurance data.
+test("replays the Micro 220 s prescriptions by where each opener landed", () => {
+  const micro = (id, date, actual, lb) => rep(id, date, 220, actual, lb / 2.20462, { grip: "Micro" });
+  const history = [
+    micro("jul2", "2026-07-02", 29.4, 31.2),
+    micro("jul4", "2026-07-04", 227.7, 13.5),
+    micro("sep16", "2026-09-16", 160, 14.8),
+    micro("oct19", "2026-10-19", 236.2, 14.2),
+    micro("nov6", "2026-11-06", 200.6, 14.4),
+    micro("nov19", "2026-11-19", 224.4, 14.3),
+  ];
+  const zone = zoneKey => buildZoneSessionHistory(history, { grip: "Micro", zoneKey });
+
+  expect(zone("endurance").map(s => s.sessionId)).toEqual(["nov19", "nov6", "oct19", "jul4"]);
+  expect(zone("power")).toEqual([expect.objectContaining({ sessionId: "jul2", prescribedZoneKey: "endurance" })]);
+  expect(zone("strength_endurance").map(s => s.sessionId)).toEqual(["sep16"]);
+  // Changes compare consecutive sessions in the zone: Oct 19 now follows Jul 4.
+  const [, , oct19] = zone("endurance");
+  expect(oct19.actualDeltaS).toBeCloseTo(236.2 - 227.7);
+  expect(oct19.loadDeltaKg).toBeCloseTo((14.2 - 13.5) / 2.20462);
+});
+
+test("a small miss stays in the prescribed zone; a larger one or an overshoot moves", () => {
+  const zoneOfSession = (target, actual) => ["power_strength", "strength", "strength_endurance"]
+    .find(zoneKey => buildZoneSessionHistory([rep("s", "2026-07-24", target, actual, 20)], { grip: "Crusher", zoneKey }).length);
+
+  expect(zoneOfSession(90, 87)).toBe("strength");             // 97% of a strength target
+  expect(zoneOfSession(90, 85)).toBe("power_strength");       // under 95%
+  expect(zoneOfSession(115, 150)).toBe("strength_endurance"); // ran past the target
 });
 
 test("filters to the selected hand and slider cutoff date", () => {
