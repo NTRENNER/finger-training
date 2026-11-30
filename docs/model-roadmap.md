@@ -71,6 +71,23 @@ to retune them continually.
 
 - Only fresh opening holds (rep 1, set 1, first session for that grip and
   hand that day) update the curve or a learned response.
+  - Agreed for after the pilot (2026-11-30): two changes to what counts as
+    fresh. They are not live during the freeze, and they need a leak-free
+    backtest before shipping.
+    1. A later session on the same grip and hand counts when it starts at
+       least 3 hours after the previous session ended. Within a multi-set
+       workout, only set 1 counts. Evidence: the four same-day repeats on
+       record. The three within 2 hours opened 0–20% below the curve. The
+       one 7.5 hours later (2026-11-10, no climbing that day) opened 19–31%
+       above it, and was the strongest short-end Micro evidence in months.
+    2. A rep that lasted 12 s or less recovers almost fully in a 20 s rest,
+       so a session's point is its best such rep when that beats rep 1. One
+       point per session, as Peak Tests take the best pull. After longer
+       holds, 20 s of rest is not enough, so rep 1 stays the measurement.
+    Counting tired later reps only as lower bounds was considered and
+    dropped. Since 2026-09-10, 12 of 446 later reps (2.7%) beat the curve by
+    more than 5%. All of them lasted 22 s or less, and the within-set ones
+    did so only when rep 1 beat it by more.
 - **Outcome windows** after a session or block:
   - acute, days 2–7: fatigue, not adaptation; recorded but not learned from;
   - adaptation, days 8–21: fresh openers scored against the curve frozen

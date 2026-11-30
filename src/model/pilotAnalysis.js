@@ -10,10 +10,20 @@ import {
 import { isPeakMeasurement, isValidPeakMeasurement } from './peakTest.js';
 import { isPotentiationMeasurement } from './potentiationRfd.js';
 import { sessionFatigueDetail } from './climbingFatigue.js';
-import { zoneOf } from './zones.js';
+import { comparableCapacityHistory, isCapacityEvidenceRep } from './forceRecording.js';
+import { MAX_STRENGTH_MAX, zoneOf } from './zones.js';
 import { EMPHASIS_PILOTS } from './emphasisPilot.js';
 
-export const PILOT_ANALYSIS_VERSION = 1;
+// v2 (2026-11-30): adds the post-pilot opener-rule check; standard results unchanged.
+export const PILOT_ANALYSIS_VERSION = 2;
+// Opener rules agreed for after the pilot (docs/model-roadmap.md). Reported
+// beside the standard results as a check; the app does not use them.
+//   A later session on the same grip and hand counts as fresh when it starts
+//   at least this long after the previous session ended.
+export const LATER_SESSION_MIN_GAP_H = 3;
+//   A rep this short recovers almost fully in a 20 s rest, so a session's
+//   point may be its best such rep rather than rep 1.
+export const SHORT_REP_MAX_S = MAX_STRENGTH_MAX;
 // Short end: holds under 90 s; long end: 90 s and up (the blocks' split).
 export const LONG_END_S = 90;
 // Force-based failure began on 2026-09-10; earlier holds ended on release
@@ -78,13 +88,13 @@ export function frozenYardstick(reps, cutoff) {
 // Every fresh opener scored against the yardstick: the load held as a
 // percentage above or below the yardstick's force at that hold time, with
 // the covariates the protocol records.
-export function openerResiduals(reps, yardstick, { activities = [] } = {}) {
+export function openerResiduals(reps, yardstick, { activities = [], openers = null } = {}) {
   const training = (reps || []).filter(isTrainingHold);
   const gripDays = {};
   for (const r of training) if (r.date && r.grip) (gripDays[r.grip] ||= new Set()).add(r.date);
   const sortedDays = Object.fromEntries(Object.entries(gripDays).map(([g, s]) => [g, [...s].sort()]));
   const out = [];
-  for (const r of freshFitReps(training).filter(usableOpener)) {
+  for (const r of openers ?? freshFitReps(training).filter(usableOpener)) {
     const curve = yardstick.curves[r.grip]?.[r.hand];
     if (!curve) continue;
     const predicted = predForceThreeExp(curve.amps, r.actual_time_s);
@@ -98,9 +108,61 @@ export function openerResiduals(reps, yardstick, { activities = [] } = {}) {
       load_kg: r3(load), yardstick_kg: r3(predicted), residual: r3(residual), pct: r3(pct(residual)),
       days_since_grip: previous ? dayIndex(r.date) - dayIndex(previous) : null,
       climbing_score: r3(sessionFatigueDetail(activities, r.date)?.scoreExact ?? 0),
+      ...(r.pilot_rule ? { rule: r.pilot_rule } : {}),
     });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// Openers under the post-pilot rules: every standard opener, plus the opener
+// of a later same-day session on that grip and hand that starts at least
+// LATER_SESSION_MIN_GAP_H after the previous one ended; then each session's
+// point is its best rep of SHORT_REP_MAX_S or less when that rep beats the
+// opener against the yardstick. Rows keep freshFitReps' interval basis and
+// carry pilot_rule when a rule changed them.
+export function postPilotOpeners(reps, yardstick) {
+  const training = (reps || []).filter(isTrainingHold);
+  const sessionOf = r => `${r.grip}|${r.hand}|${r.date}|${r.session_id || r.date}`;
+  const spans = new Map();
+  for (const r of training) {
+    if (!r.date || !r.grip || !r.hand) continue;
+    const span = spans.get(sessionOf(r)) || { day: `${r.grip}|${r.hand}|${r.date}`, start: Infinity, end: -Infinity };
+    const start = Date.parse(r.session_started_at || r.created_at), end = Date.parse(r.created_at);
+    if (Number.isFinite(start)) span.start = Math.min(span.start, start);
+    if (Number.isFinite(end)) span.end = Math.max(span.end, end);
+    spans.set(sessionOf(r), span);
+  }
+  const restedLaterSession = r => {
+    const me = spans.get(sessionOf(r));
+    if (!me || !Number.isFinite(me.start)) return false;
+    const earlierEnds = [...spans.values()].filter(s => s !== me && s.day === me.day && s.start < me.start).map(s => s.end);
+    return earlierEnds.length > 0 && earlierEnds.every(Number.isFinite)
+      && (me.start - Math.max(...earlierEnds)) / 36e5 >= LATER_SESSION_MIN_GAP_H;
+  };
+
+  const standard = freshFitReps(training).filter(usableOpener);
+  const standardIds = new Set(standard.map(r => r.id));
+  const later = freshFitReps(training, { includeLaterSessions: true }).filter(usableOpener)
+    .filter(r => !standardIds.has(r.id) && restedLaterSession(r))
+    .map(r => ({ ...r, pilot_rule: 'later_session' }));
+
+  const residualOf = r => {
+    const curve = yardstick.curves[r.grip]?.[r.hand];
+    const predicted = curve ? predForceThreeExp(curve.amps, r.actual_time_s) : 0;
+    return predicted > 0 ? Math.log(effectiveLoad(r) / predicted) : -Infinity;
+  };
+  const shortReps = new Map();
+  for (const r of comparableCapacityHistory(training)) {
+    if (!isCapacityEvidenceRep(r) || !usableOpener(r) || !(r.actual_time_s <= SHORT_REP_MAX_S)) continue;
+    if (!shortReps.has(sessionOf(r))) shortReps.set(sessionOf(r), []);
+    shortReps.get(sessionOf(r)).push(r);
+  }
+  return [...standard, ...later].map(opener => {
+    const best = (shortReps.get(sessionOf(opener)) || [])
+      .filter(r => r.id !== opener.id)
+      .reduce((top, r) => residualOf(r) > residualOf(top) ? r : top, opener);
+    return best === opener ? opener : { ...best, pilot_rule: opener.pilot_rule ? `${opener.pilot_rule}+short_best` : 'short_best' };
+  });
 }
 
 // Least-squares trend within groups (a grip-and-hand's own level is removed
@@ -211,8 +273,8 @@ export function fixedLoadRepeats(reps, windows) {
 
 // Whole-curve score per window: each grip and hand refitted on the window's
 // openers with the yardstick as prior, as a change against the yardstick.
-export function balancedScores(reps, yardstick, windows) {
-  const openers = freshFitReps((reps || []).filter(isTrainingHold)).filter(usableOpener);
+export function balancedScores(reps, yardstick, windows, { openers: given = null } = {}) {
+  const openers = given ?? freshFitReps((reps || []).filter(isTrainingHold)).filter(usableOpener);
   const out = {};
   for (const w of windows) {
     const parts = [];
@@ -313,6 +375,10 @@ export function pilotReport({ reps = [], activities = [], workouts = [] }, { pil
   const last = asOf || [...reps.map(r => r.date), ...activities.map(a => a.date)].filter(Boolean).sort().at(-1) || cutoff;
   const blocks = windows.filter(w => w.id.startsWith('block-'));
   const weeks = weeklyBackground(reps, activities, workouts, { start: COVERAGE_START, end: last });
+  // The same outcomes with the post-pilot opener rules, against the same
+  // frozen yardstick, so the check isolates which points are counted.
+  const ruleOpeners = postPilotOpeners(reps, yardstick);
+  const ruleResiduals = openerResiduals(reps, yardstick, { activities, openers: ruleOpeners });
   return {
     version: PILOT_ANALYSIS_VERSION, pilot: pilot.id, as_of: last, windows, yardstick,
     openers: residuals,
@@ -322,5 +388,12 @@ export function pilotReport({ reps = [], activities = [], workouts = [] }, { pil
     balanced: balancedScores(reps, yardstick, windows),
     exposure: trainingExposure(reps, windows),
     background: { weeks, comparison: backgroundComparison(weeks, blocks) },
+    opener_rule_check: {
+      rules: { later_session_min_gap_h: LATER_SESSION_MIN_GAP_H, short_rep_max_s: SHORT_REP_MAX_S },
+      changed: ruleResiduals.filter(r => r.rule && r.date >= COVERAGE_START)
+        .map(r => ({ date: r.date, grip: r.grip, hand: r.hand, rule: r.rule, t_s: r.t_s, load_kg: r.load_kg, pct: r.pct })),
+      ends: endChanges(ruleResiduals, windows),
+      balanced: balancedScores(reps, yardstick, windows, { openers: ruleOpeners }),
+    },
   };
 }

@@ -57,6 +57,31 @@ test('the long end rises across the block and the trend needs at least three day
   expect(Math.abs(report.balanced['coverage-1'].change)).toBeLessThan(0.03);
 });
 
+test('the opener-rule check counts rested later sessions and short best reps, and leaves standard results alone', () => {
+  const at = (date, hhmm) => `${date}T${hhmm}:00Z`;
+  const hold = (id, date, session, hhmm, T, scale, extra = {}) => opener(date, 'L', T, scale, {
+    id, session_id: session, session_started_at: at(date, hhmm), created_at: at(date, hhmm), ...extra });
+  const day = '2026-11-12';
+  const extra = [
+    hold('am', day, 'am', '08:00', 20, 1),                       // the day's first session
+    hold('quick', day, 'quick', '08:30', 20, 1.3),               // 30 min later: not rested
+    hold('pm', day, 'pm', '15:30', 20, 1.2),                     // 7.5 h later: counts
+    hold('pm-short', day, 'pm', '15:31', 8, 1.25, { rep_num: 2 }), // short rep beats its opener
+    hold('pm-long', day, 'pm', '15:32', 25, 1.5, { rep_num: 3 }),  // longer than 12 s: never the point
+  ];
+  const all = [...reps, ...extra];
+  const report = pilotReport({ reps: all }, { asOf: '2026-11-29' });
+  const plain = pilotReport({ reps: [...reps, extra[0]] }, { asOf: '2026-11-29' });
+  // Standard results ignore every later session and later rep.
+  expect(report.openers.filter(r => r.date === day)).toHaveLength(1);
+  expect(report.ends).toEqual(plain.ends);
+  // The check adds the rested session, scored on its best short rep.
+  expect(report.opener_rule_check.changed).toEqual([
+    expect.objectContaining({ date: day, rule: 'later_session+short_best', t_s: 8 }),
+  ]);
+  expect(report.opener_rule_check.rules).toEqual({ later_session_min_gap_h: 3, short_rep_max_s: 12 });
+});
+
 test('same-load repeats compare first-rep hold time directly', () => {
   const repeat = [opener('2026-11-03', 'L', 115), { ...opener('2026-11-17', 'L', 115), actual_time_s: 127 }];
   expect(fixedLoadRepeats(repeat, pilotWindows())).toEqual([expect.objectContaining({

@@ -299,6 +299,12 @@ decide whether to run the reverse pair and to invite others.
   slipped pull does not count), same-load repeats, the whole-curve refit,
   training exposure, and weekly background load with the 25% flag. Exports
   stay in `scripts/data/` (ignored).
+- **Opener-rule check (2026-11-30, analysis v2):** the report also shows the
+  ends and whole-curve results under the two opener rules agreed for after
+  the pilot (docs/model-roadmap.md, Measurement): rested later sessions and
+  the best rep of 12 s or less. Points are scored against the same frozen
+  yardstick, and every changed point is listed. The pilot's own measurement
+  is unchanged.
 
 ## Calendar
 

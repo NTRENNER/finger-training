@@ -39,6 +39,17 @@ function summary(report) {
     lines.push(`  ${b.id} (${b.weeks} weeks): ${Object.entries(b.means).map(([k, v]) => `${k} ${v ?? '—'}`).join(', ')}`);
   }
   lines.push(`  differing by more than 25%: ${mismatched.length ? mismatched.join(', ') : 'none'}`);
+  const check = report.opener_rule_check;
+  if (check) {
+    lines.push('', `Check · post-pilot opener rules (later session ${check.rules.later_session_min_gap_h} h after the last; best rep of ${check.rules.short_rep_max_s} s or less):`);
+    for (const w of report.windows) {
+      const changed = check.changed.filter(c => c.date >= w.start && c.date <= w.end).length;
+      if (!changed && check.ends[w.id].short.all.change == null && check.ends[w.id].long.all.change == null) continue;
+      lines.push(`  ${w.label}: short ${range(check.ends[w.id].short.all)} · long ${range(check.ends[w.id].long.all)}`
+        + ` · whole ${pc(check.balanced[w.id].change)} · ${changed} point${changed === 1 ? '' : 's'} changed`);
+    }
+    for (const c of check.changed) lines.push(`    ${c.date} ${c.grip} ${c.hand} ${c.rule}: ${c.t_s}s @ ${c.load_kg} kg (${pc(c.pct)} vs yardstick)`);
+  }
   return lines.join('\n');
 }
 
