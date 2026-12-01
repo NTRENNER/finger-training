@@ -76,8 +76,11 @@ to that split rather than filtering it in views.
   to the UI. The system should recover on its own. The one acceptable prompt is
   Continue / Mark interrupted / Redo, when a rep's integrity is genuinely in
   doubt.
-- The active-rep screen shows live weight, average weight, time, target weight
-  and target time. Nothing else, and the layout must not jump.
+- The active-rep screen shows live weight, average weight, time, target weight,
+  target time and which rep it is (with the set on multi-set sessions). From
+  the second rep on, it also shows that rep's time last session, which turns
+  green once passed (added 2026-11-30). It never shows that on set 1 rep 1,
+  the pilot's measurement. Nothing else, and the layout must not jump.
 - Sessions always start with the same hand.
 - Warm-up rests protect finger recovery, so the timer stays. The next step
   starts on the user's pull. Never gate progress on a "done" tap.

@@ -241,6 +241,14 @@ detector had called 8 failures while the athlete was still loading; only that
 Nov 4 Prime rep fell below 75% (65%), and the rest were 82–100% below. Holds
 ended by a release, which is most of them, are unaffected.
 
+2026-11-30, hang screen (block A day 1, before its first session): during a
+hang the screen now shows which rep is running. From rep 2 on, it also shows
+that rep's time in the previous comparable session, as a cue to keep hanging
+on. Set 1 rep 1, the opener the blocks are measured on, is shown exactly as
+in block B. Later reps may run longer with the cue. The density ladder reads
+the last rep, so block A's dose may progress slightly faster than block B's.
+This is recorded as a change in conditions for later reps only.
+
 ## Missed training
 
 Sessions missed for any reason (illness, schedule, or anything unexpected)

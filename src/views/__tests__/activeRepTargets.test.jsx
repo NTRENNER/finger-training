@@ -65,34 +65,80 @@ test('manual reps show the target time in the target row instead of a small line
 });
 
 // Product rule: during a rep the screen shows live weight, average weight,
-// time, target weight and target time. Nothing else, and nothing moves.
+// time, target weight, target time, which rep it is, and from the second rep
+// on the same rep's time last session. Nothing else, and nothing moves.
 // eslint-disable-next-line testing-library/no-node-access
 const hiddenBlocks = container => [...container.querySelectorAll('[aria-hidden="true"]')]
   .filter(el => el.style.visibility === 'hidden');
 
-test('a running sensor rep hides Max and the rep dots, which keep their space', () => {
+test('a running sensor rep hides Max but keeps the rep number, and reserves the last-time line', () => {
   let start;
   const tindeq = { targetKgRef: {}, startAutoDetect: a => { start = a; }, stopAutoDetect: jest.fn(),
     connected: true, force: 18, avgForce: 17.5, peak: 20 };
   const { container } = render(<AutoRepSessionView session={session} onRepDone={jest.fn()} onAbort={jest.fn()} tindeq={tindeq} unit="kg" />);
   expect(screen.getByText(/Max:/)).toBeInTheDocument();
+  expect(screen.getByText('Rep 1 of 4')).toBeInTheDocument();
   expect(hiddenBlocks(container)).toHaveLength(0);
 
   act(() => start());
   expect(screen.queryByText(/Max:/)).not.toBeInTheDocument();
-  expect(hiddenBlocks(container)).toHaveLength(1);   // hidden, still in the layout
+  expect(screen.getByText('Rep 1 of 4')).toBeVisible();
+  // Hidden, still in the layout: the beta-hold label and rep 1's last-time line.
+  expect(hiddenBlocks(container)).toHaveLength(2);
   // The interrupt control sits after the timer, so it cannot push the timer down.
   const timer = screen.getByText('Target time');
   const interrupt = screen.getByRole('button', { name: 'Rep interrupted' });
   expect(timer.compareDocumentPosition(interrupt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-test('a running manual rep hides the rep dots and Max', () => {
+test('a running manual rep hides Max but keeps the rep number', () => {
   const tindeq = { connected: false, targetKgRef: {}, setAutoFailCallback: jest.fn() };
   const { container } = render(<ActiveSessionView session={session} onRepDone={jest.fn()} onAbort={jest.fn()} tindeq={tindeq} unit="kg" />);
   expect(hiddenBlocks(container)).toHaveLength(0);
   fireEvent.click(screen.getByRole('button', { name: /Start Rep/ }));
   for (let i = 0; i < 4; i++) act(() => jest.advanceTimersByTime(1000));
   expect(screen.queryByText(/Max:/)).not.toBeInTheDocument();
-  expect(hiddenBlocks(container)).toHaveLength(1);
+  expect(screen.getByText('Rep 1 of 4')).toBeVisible();
+  expect(hiddenBlocks(container)).toHaveLength(2);
+});
+
+// The previous session: rep 2 of set 1 lasted 12.5 s, rep 1 of set 2 lasted 9 s.
+const previous = [
+  { rep_num: 1, set_num: 1, actual_time_s: 41 }, { rep_num: 2, set_num: 1, actual_time_s: 12.5 },
+  { rep_num: 1, set_num: 2, actual_time_s: 9 },
+].map(r => ({ ...r, id: `prev-${r.set_num}-${r.rep_num}`, session_id: 'prev', date: '2026-11-20', grip: 'Micro',
+  hand: 'L', target_duration: 40, failure_valid: true, end_reason: 'muscular_failure' }));
+const sensorRep = (over, history = previous) => {
+  let start;
+  const tindeq = { targetKgRef: {}, startAutoDetect: a => { start = a; }, stopAutoDetect: jest.fn(),
+    connected: true, force: 18, avgForce: 17.5, peak: 20 };
+  render(<AutoRepSessionView session={{ ...session, ...over }} history={history}
+    onRepDone={jest.fn()} onAbort={jest.fn()} tindeq={tindeq} unit="kg" />);
+  act(() => start());
+};
+
+test('from rep 2, the hang shows that rep last session and turns green once passed', () => {
+  sensorRep({ currentRep: 1 });
+  expect(screen.getByText('Rep 2 of 4')).toBeVisible();
+  const green = 'rgb(63, 185, 80)';   // theme green, #3fb950
+  expect(screen.getByText('Last time 12.5s')).toBeVisible();
+  expect(screen.getByText('Last time 12.5s').style.color).not.toBe(green);
+  act(() => jest.advanceTimersByTime(13000));
+  expect(screen.getByText('Last time 12.5s').style.color).toBe(green);
+});
+
+test('set 1 rep 1 never shows last time, because it is the pilot measurement', () => {
+  sensorRep({ currentRep: 0 });
+  expect(screen.getByText(/^Last time/)).not.toBeVisible();
+});
+
+test('a second set labels the set and compares with last session\'s same set', () => {
+  sensorRep({ currentRep: 0, currentSet: 2, config: { ...config, plannedSets: 2 } });
+  expect(screen.getByText('Set 2 · Rep 1 of 4')).toBeVisible();
+  expect(screen.getByText('Last time 9.0s')).toBeVisible();
+});
+
+test('with no comparable previous session the line stays hidden', () => {
+  sensorRep({ currentRep: 1 }, []);
+  expect(screen.getByText(/^Last time/)).not.toBeVisible();
 });

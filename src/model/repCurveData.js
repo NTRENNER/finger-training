@@ -82,6 +82,17 @@ export function buildForecastSeries({
   return times.map((t, i) => ({ rep: i + 1, t }));
 }
 
+// The same rep's hold time in the previous comparable session (same grip,
+// hand, zone and set): the "previous" point the hold-times chart draws for
+// that rep. Null when there is no such session or that rep was not a
+// comparable hold.
+export function previousRepTime(history, { grip, hand, targetDuration, setNum = 1, repNum,
+  excludeSessionId = null }) {
+  const reps = findPrevSessionReps(history, { grip, hand, targetDuration, setNum, excludeSessionId });
+  const rep = reps?.find(r => Number(r.rep_num ?? 1) === Number(repNum));
+  return rep ? Number(rep.actual_time_s) : null;
+}
+
 // Build the Actual series from a list of rep records sorted by
 // (set_num, rep_num). Returns { rep, t, weightKg, date } per rep so the
 // chart can show the exact load × time actually performed and identify

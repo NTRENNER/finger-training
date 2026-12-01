@@ -40,7 +40,7 @@ import { BigTimer, ForceGauge } from "./cards/LiveForceCard.jsx";
 import { suggestWeight, prescribedLoad } from "../model/prescription.js";
 import { levelTitle } from "../model/levels.js";
 import { downloadCSV } from "../lib/csv.js";
-import { buildRepCurveBundle, buildPhysModel, isComparableHold } from "../model/repCurveData.js";
+import { buildRepCurveBundle, buildPhysModel, isComparableHold, previousRepTime } from "../model/repCurveData.js";
 import { RepCurveChart } from "./cards/RepCurveChart.jsx";
 import { buildRecoveryBundle } from "../model/recoveryDynamics.js";
 import { RecoveryChart } from "./cards/RecoveryChart.jsx";
@@ -271,10 +271,50 @@ export function LastRepRedo({ onRedo, tindeq }) {
 }
 
 // During a rep the screen shows only live weight, average weight, time,
-// target weight and target time. Anything else is hidden but keeps its
+// target weight, target time, which rep it is, and from the second rep on
+// the same rep's time last session. Anything else is hidden but keeps its
 // space, so nothing moves when a rep starts or ends.
 function HiddenDuringRep({ active, children }) {
   return <div aria-hidden={active || undefined} style={active ? { visibility: "hidden" } : undefined}>{children}</div>;
+}
+
+// Which rep is next or running, shown during hangs too.
+function RepCounter({ config, currentSet = 1, currentRep }) {
+  const multiSet = currentSet > 1 || (config.plannedSets ?? 1) > 1;
+  return (
+    <div style={{ textAlign: "center", marginTop: 12 }}>
+      <div style={{ fontSize: 16, fontWeight: 700, color: C.text, fontVariantNumeric: "tabular-nums" }}>
+        {multiSet ? `Set ${currentSet} · ` : ""}Rep {Math.min(currentRep + 1, config.repsPerSet)} of {config.repsPerSet}
+      </div>
+      <RepDots total={config.repsPerSet} done={currentRep} current={currentRep} />
+    </div>
+  );
+}
+
+// The same rep's hold time last session, as a cue to keep hanging on. Set 1
+// rep 1 never shows it: that hold is the pilot's measurement and must be
+// taken as in block B (docs/emphasis-block-protocol.md, 2026-11-30). The line
+// keeps its space on every hang, so the card never changes height.
+function useLastTime({ history, config, currentSet = 1, currentRep, activeHand, sessionReps }) {
+  const hand = config.hand === "Both" ? (activeHand || "L") : config.hand;
+  return useMemo(() => {
+    if (config.mixedDomainPlan || (currentSet === 1 && currentRep === 0)) return null;
+    return previousRepTime(history, { grip: config.grip, hand, targetDuration: config.targetTime,
+      setNum: currentSet, repNum: currentRep + 1, excludeSessionId: sessionReps?.[0]?.session_id ?? null });
+  }, [history, config, currentSet, currentRep, hand, sessionReps]);
+}
+
+function LastTimeLine({ seconds, holdSeconds }) {
+  const shown = seconds > 0;
+  const beaten = shown && holdSeconds >= seconds;
+  return (
+    <div aria-hidden={!shown || undefined} style={{
+      visibility: shown ? "visible" : "hidden", marginTop: 10, fontSize: 18, fontWeight: 700,
+      color: beaten ? C.green : C.muted, fontVariantNumeric: "tabular-nums",
+    }}>
+      Last time {shown ? `${seconds.toFixed(1)}s` : "—"}
+    </div>
+  );
 }
 
 function RepDots({ total, done, current }) {
@@ -354,6 +394,7 @@ let _overrideBySession = { sessionId: null, byHand: {} };
 
 export function ActiveSessionView({ session, onRepDone, onAbort, tindeq, autoStart = false, visible = true, unit = "lbs", history = [] }) {
   const { config, currentSet = 1, currentRep, activeHand, sessionReps = [] } = session;
+  const lastTimeS = useLastTime({ history, config, currentSet, currentRep, activeHand, sessionReps });
 
   // repPhase: 'ready' (show Start button, first rep only)
   //           'countdown' (3-2-1)
@@ -583,8 +624,8 @@ export function ActiveSessionView({ session, onRepDone, onAbort, tindeq, autoSta
       </div>
 
       {startError && repPhase === "ready" && <p role="alert" style={{ color: C.red }}>{startError}</p>}
+      <RepCounter config={config} currentSet={currentSet} currentRep={currentRep} />
       <HiddenDuringRep active={repPhase === "active"}>
-        <RepDots total={config.repsPerSet} done={currentRep} current={currentRep} />
         <MixedHoldInfo config={config} currentRep={currentRep} />
       </HiddenDuringRep>
 
@@ -613,6 +654,7 @@ export function ActiveSessionView({ session, onRepDone, onAbort, tindeq, autoSta
           <ForceGauge force={liveSignal ? tindeq.force : null} avg={liveSignal ? tindeq.avgForce : null} peak={liveSignal ? tindeq.peak : null} targetKg={targetKg} unit={unit}
             showUnavailable={tindeq.signalRecovering} showSecondary={false}
             targetTime={fmtTime(config.targetTime)} targetTimeLabel={config.mixedDomainPlan ? "Fresh reference" : "Target time"} />
+          <LastTimeLine seconds={lastTimeS} holdSeconds={Number(creditedSeconds(tindeq.forceLoss, elapsed))} />
         </Card>
       )}
 
@@ -1211,6 +1253,7 @@ export function SessionSummaryView({
 
 export function AutoRepSessionView({ session, onRepDone, onAbort, tindeq, visible = true, unit = "lbs", history = [] }) {
   const { config, currentSet = 1, currentRep, activeHand, refWeights, sessionReps = [] } = session;
+  const lastTimeS = useLastTime({ history, config, currentSet, currentRep, activeHand, sessionReps });
   const handLabel = config.hand === "Both"
     ? (activeHand === "L" ? "Left Hand" : "Right Hand")
     : config.hand === "L" ? "Left Hand" : "Right Hand";
@@ -1349,8 +1392,8 @@ export function AutoRepSessionView({ session, onRepDone, onAbort, tindeq, visibl
         <Btn small color={C.red} onClick={() => finishAttempt({ endSession: true })}>End Session</Btn>
       </div>
 
+      <RepCounter config={config} currentSet={currentSet} currentRep={currentRep} />
       <HiddenDuringRep active={repActive}>
-        <RepDots total={config.repsPerSet} done={currentRep} current={currentRep} />
         <MixedHoldInfo config={config} currentRep={currentRep} />
       </HiddenDuringRep>
       {startError && !repActive && <div role="alert" style={{ color: C.red }}>
@@ -1377,6 +1420,7 @@ export function AutoRepSessionView({ session, onRepDone, onAbort, tindeq, visibl
               peak={liveSignal ? tindeq.peak : null} targetKg={targetKg} unit={unit}
               showUnavailable={tindeq.signalRecovering} showSecondary={false}
               targetTime={`${config.targetTime}s`} targetTimeLabel={timeLabel === 'Target' ? 'Target time' : timeLabel} />
+            <LastTimeLine seconds={lastTimeS} holdSeconds={holdSeconds} />
           </>
         ) : (
           <>

@@ -7,6 +7,7 @@ import {
   buildForecastSeries,
   buildActualSeries,
   findPrevSessionReps,
+  previousRepTime,
   computeAsymptoticHold,
   buildRepCurveBundle,
   isComparableHold,
@@ -340,4 +341,28 @@ test("same-day previous sessions pick the same answer in any input order", () =>
   expect(picks[0]).toBeNull();                                // B cannot be ordered
   expect(findPrevSessionReps([C, A], opts)[0].session_id).toBe("C");
   expect(findPrevSessionReps([A, C], opts)[0].session_id).toBe("C");
+});
+
+
+describe("previousRepTime", () => {
+  const rep = (session, date, set, num, t, over = {}) => ({ id: `${session}-${set}-${num}`, session_id: session, date,
+    grip: "Micro", hand: "L", set_num: set, rep_num: num, target_duration: 160, actual_time_s: t, failure_valid: true, ...over });
+  const history = [
+    rep("old", "2026-11-01", 1, 2, 70),
+    rep("prev", "2026-11-10", 1, 1, 150), rep("prev", "2026-11-10", 1, 2, 60), rep("prev", "2026-11-10", 2, 2, 40),
+    rep("prev", "2026-11-10", 1, 3, 50, { failure_valid: false }),
+    rep("now", "2026-11-20", 1, 1, 155),
+  ];
+  const ask = over => previousRepTime(history, { grip: "Micro", hand: "L", targetDuration: 160, setNum: 1, repNum: 2,
+    excludeSessionId: "now", ...over });
+
+  it("returns the same rep and set from the latest earlier session", () => {
+    expect(ask()).toBe(60);
+    expect(ask({ setNum: 2 })).toBe(40);
+  });
+  it("is null for an interrupted rep, another zone or another hand", () => {
+    expect(ask({ repNum: 3 })).toBeNull();
+    expect(ask({ targetDuration: 20 })).toBeNull();
+    expect(ask({ hand: "R" })).toBeNull();
+  });
 });
