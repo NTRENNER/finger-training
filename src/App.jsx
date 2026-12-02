@@ -441,28 +441,24 @@ export default function App() {
             msOverflowStyle: "none",  // IE/Edge legacy
           }}
         >
-        {/* Climber icon — branding mark + home button. The full
-            "🧗 Finger" wordmark was dropped late May 2026 (the
-            "Finger" text was redundant once you're inside the app
-            and cost ~50px the tab bar needed), but the icon stayed
-            because it's the only visual identity in an otherwise
-            flat top bar. Doubles as a logo-as-home affordance:
-            tapping returns to the Fingers tab from anywhere. */}
-        <button
-          onClick={() => {
-            if (researchMode) window.location.assign("/");
-            else setTab(0);
-          }}
-          aria-label="Home (Fingers)"
-          title="Home"
-          style={{
-            background: "none", border: "none", cursor: "pointer",
-            padding: "12px 10px 12px 0", marginRight: 4,
-            fontSize: 22, lineHeight: 1, flexShrink: 0,
-          }}
-        >
-          🧗
-        </button>
+        {/* The climber icon left the main tab bar on 2026-12-02: it cost
+            the width that pushed History off an iPhone screen, and the
+            Fingers tab already goes home. Research mode keeps it as its
+            only way back to the app. */}
+        {researchMode && (
+          <button
+            onClick={() => window.location.assign("/")}
+            aria-label="Back to the app"
+            title="Back to the app"
+            style={{
+              background: "none", border: "none", cursor: "pointer",
+              padding: "12px 10px 12px 0", marginRight: 4,
+              fontSize: 22, lineHeight: 1, flexShrink: 0,
+            }}
+          >
+            🧗
+          </button>
+        )}
         {(researchMode ? ["Research"] : TABS).map((t, index) => {
           const i = researchMode ? RESEARCH_TAB : index;
           return (
@@ -473,7 +469,7 @@ export default function App() {
               if (i === 0 && phase !== "idle") {/* stay in session */}
             }}
             style={{
-              padding: "14px 12px", fontSize: 13, fontWeight: tab === i ? 700 : 400,
+              padding: "14px 8px", fontSize: 13, fontWeight: tab === i ? 700 : 400,
               color: tab === i ? C.blue : C.muted, background: "none", border: "none",
               borderBottom: tab === i ? `2px solid ${C.blue}` : "2px solid transparent",
               cursor: "pointer", whiteSpace: "nowrap",
@@ -496,8 +492,10 @@ export default function App() {
           {!isOnline && (
             <span style={{ fontSize: 11, color: C.orange, whiteSpace: "nowrap" }}>● Offline</span>
           )}
+          {/* The bolt alone: the word "Tindeq" pushed History off an iPhone. */}
           {tindeq.connected && (
-            <span style={{ fontSize: 11, color: C.green }}>⚡ Tindeq</span>
+            <span role="img" aria-label="Tindeq connected" title="Tindeq connected"
+              style={{ fontSize: 11, color: C.green }}>⚡</span>
           )}
           <button
             onClick={() => setTab(SETTINGS_TAB)}
