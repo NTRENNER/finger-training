@@ -25,9 +25,9 @@ import { creditedSeconds } from "./forceProtection.jsx";
 //                avg, tare, startMeasuring, stopMeasuring)
 //   onRepDone, onAbort, onRestDone, etc. — App-side callbacks
 //
-// Plus the small primitives (BigTimer, ForceGauge, RepDots,
-// playBeep) used inside the flow. They're file-private since
-// nothing outside this module renders them.
+// Plus the small primitives (BigTimer, ForceGauge, RepDots) used
+// inside the flow. They're file-private since nothing outside this
+// module renders them. Beeps come from the shared lib/beep.js.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -36,6 +36,7 @@ import { Card, Btn, Label, PageFrame } from "../ui/components.jsx";
 import { fmtW, fmtTime, fmtDay, fromDisp, toDisp } from "../ui/format.js";
 import { AWARD_THRESHOLDS } from "../model/sessionAwards.js";
 import { BigTimer, ForceGauge } from "./cards/LiveForceCard.jsx";
+import { useCountdownBeeps } from "../hooks/useCountdownBeeps.js";
 
 import { suggestWeight, prescribedLoad } from "../model/prescription.js";
 import { levelTitle } from "../model/levels.js";
@@ -766,22 +767,6 @@ export function ActiveSessionView({ session, onRepDone, onAbort, tindeq, autoSta
 
 // ──────────────────────────────────────────────────────────────
 
-// ──────────────────────────────────────────────────────────────
-function playBeep(freq = 880, duration = 0.12, volume = 0.4) {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain); gain.connect(ctx.destination);
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(volume, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + duration);
-    osc.onended = () => ctx.close();
-  } catch { /* audio not available */ }
-}
-
 export function RestView({ lastRep, nextWeight, nextDomain = null, nextAdjustment = null, restSeconds, onRestDone, onRestClockChange, repNum, repsPerSet, unit = "lbs", tindeq = null, curveContext = null }) {
   // Wall-clock countdown, NOT tick-counted. The old version decremented
   // once per setInterval fire; background tabs / locked phones throttle
@@ -803,7 +788,6 @@ export function RestView({ lastRep, nextWeight, nextDomain = null, nextAdjustmen
     Math.ceil((restStartedAtMs + restSeconds * 1000 - Date.now()) / 1000)));
   const deadlineRef = useRef(null);
   const intervalRef = useRef(null);
-  const lastBeepRef = useRef(null);
   const doneRef     = useRef(false);
 
   useEffect(() => {
@@ -827,12 +811,9 @@ export function RestView({ lastRep, nextWeight, nextDomain = null, nextAdjustmen
     return () => clearInterval(intervalRef.current);
   }, [restSeconds, restStartedAtMs, releaseBlocked, onRestClockChange]);
 
+  useCountdownBeeps(remaining, !releaseBlocked);
   useEffect(() => {
     if (releaseBlocked) return;
-    if (remaining <= 3 && remaining >= 1 && lastBeepRef.current !== remaining) {
-      lastBeepRef.current = remaining;
-      playBeep(remaining === 1 ? 1100 : 880);
-    }
     if (remaining === 0 && !doneRef.current) {
       doneRef.current = true;
       clearInterval(intervalRef.current);
@@ -961,6 +942,7 @@ export function SwitchHandsView({ onReady, activeHand = "R", curveContext = null
     return () => clearInterval(intervalRef.current);
   }, []);
 
+  useCountdownBeeps(remaining);
   useEffect(() => {
     if (remaining === 0 && !doneRef.current) {
       doneRef.current = true;
@@ -1008,6 +990,7 @@ export function BetweenSetRestView({ startedAtMs, restSeconds = 300, hand = 'L',
     const timer = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(timer);
   }, []);
+  useCountdownBeeps(remaining);
   const finish = handler => {
     if (doneRef.current) return;
     doneRef.current = true;

@@ -7,6 +7,7 @@ import { C } from "../ui/theme.js";
 import { fmtW } from "../ui/format.js";
 import { HandCue } from "./cards/HandCue.jsx";
 import { ForceGauge } from "./cards/LiveForceCard.jsx";
+import { useCountdownBeeps } from "../hooks/useCountdownBeeps.js";
 
 // Brief, submaximal single-hand pulls used to prime recruitment before
 // climbing. Sensor pulls preserve rapid-force metrics in hidden measurement
@@ -43,6 +44,7 @@ export function PotentiationPullView({
   const deadlineRef = useRef(null);
   const callbacks = useRef({});
   const [retry, setRetry] = useState(0);
+  useCountdownBeeps(state.elapsed, state.phase === "rest");
 
   const transition = next => {
     live.current = next;

@@ -53,6 +53,7 @@ import { generateWarmupProtocol } from "../model/warmup.js";
 import { loadLS, saveLS, LS_WARMUP_MODE_KEY } from "../lib/storage.js";
 // Shared live force display, with a consistent warm-up timer for holds and rest.
 import { ForceGauge } from "./cards/LiveForceCard.jsx";
+import { useCountdownBeeps } from "../hooks/useCountdownBeeps.js";
 
 function fmtSec(s) {
   if (s == null || !isFinite(s)) return "0";
@@ -217,6 +218,7 @@ export function WarmupView({ visible = true, history, bodyWeightKg, tindeq, unit
   useEffect(() => {
     if (phase === "rest") restPromptRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   }, [phase, stepIdx]);
+  useCountdownBeeps(restRemaining, phase === "rest");
 
   // Keep notifications running through rest and gripper changes. Stopping
   // after a timed hold hides the release from the sensor hook, leaving its

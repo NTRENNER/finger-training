@@ -5,6 +5,11 @@ import App from './App';
 import { ErrorBoundary } from './ui/ErrorBoundary.jsx';
 import reportWebVitals from './reportWebVitals';
 import { registerServiceWorker } from './serviceWorkerRegistration.js';
+import { installAudioUnlock } from './lib/beep.js';
+
+// Countdown beeps fire from timers; iPhone browsers only start audio inside
+// a tap, so every tap keeps the shared audio context unlocked.
+installAudioUnlock();
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

@@ -13,6 +13,7 @@ import { finalizeDeviceActivity } from '../model/forceRecording.js';
 import { HandCue } from './cards/HandCue.jsx';
 import { ForceGauge } from './cards/LiveForceCard.jsx';
 import { creditedSeconds } from './forceProtection.jsx';
+import { useCountdownBeeps } from '../hooks/useCountdownBeeps.js';
 
 // Shared complete protocol for the standalone test and the optional warmup block.
 // Keep one sensor stream alive through hand changes/rest to observe releases.
@@ -41,6 +42,7 @@ export function PeakTestView({ grip, hand = 'Both', history = [], tindeq, addRep
   const deadlineRef = useRef(null);
   const callbacks = useRef({});
   const [retry, setRetry] = useState(0);
+  useCountdownBeeps(state.elapsed, state.phase === 'rest');
   const activeHand = context.hands[state.index % context.hands.length];
   const round = Math.floor(state.index / context.hands.length);
   const total = context.hands.length * PEAK_ROUNDS;
