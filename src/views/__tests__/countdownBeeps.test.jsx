@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { RestView, SwitchHandsView, BetweenSetRestView } from '../ActiveSessionViews.jsx';
+import { RestView, SwitchHandsView, BetweenSetRestView, ActiveSessionView, AutoRepSessionView } from '../ActiveSessionViews.jsx';
 import { WarmupView } from '../WarmupView.jsx';
 import { PeakTestView } from '../PeakTestView.jsx';
 import { PotentiationPullView } from '../PotentiationPullView.jsx';
@@ -24,7 +24,7 @@ beforeEach(() => {
   t0 = Date.now();
   beeps = [];
   playBeep.mockReset();
-  playBeep.mockImplementation(freq => beeps.push({ at: Math.round((Date.now() - t0) / 1000), freq }));
+  playBeep.mockImplementation((freq, duration) => beeps.push({ at: Math.round((Date.now() - t0) / 1000), freq, duration }));
 });
 afterEach(() => jest.useRealTimers());
 
@@ -62,6 +62,34 @@ test('the rest between sets beeps at its end, again after another minute, and ne
   expect(seconds()).toEqual([297, 298, 299, 357, 358, 359]);
   expect(freqs()).toEqual([...COUNTDOWN, ...COUNTDOWN]);
   expect(onReady).not.toHaveBeenCalled();
+});
+
+const repConfig = { grip: 'Micro', hand: 'L', repsPerSet: 4, targetTime: 40, restTime: 20 };
+const repSession = { config: repConfig, currentRep: 0, sessionId: 'beeps', activeHand: 'L', refWeights: { L: 20 }, sessionReps: [] };
+
+test('without the Tindeq, Start Rep counts 3-2-1 aloud and a longer, higher GO starts the clock', () => {
+  const tindeq = { connected: false, targetKgRef: {}, setAutoFailCallback: jest.fn() };
+  render(<ActiveSessionView session={repSession} onRepDone={jest.fn()} onAbort={jest.fn()} tindeq={tindeq} unit="kg" />);
+  expect(beeps).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: /Start Rep/ }));
+  run(3000, 1000);
+  expect(beeps).toEqual([
+    { at: 0, freq: 880, duration: 0.12 }, { at: 1, freq: 880, duration: 0.12 },
+    { at: 2, freq: 880, duration: 0.12 }, { at: 3, freq: 1320, duration: 0.4 },
+  ]);
+  expect(screen.getByText('Target time')).toBeInTheDocument();   // the rep clock is running
+  run(20000, 1000);
+  expect(beeps).toHaveLength(4);                                   // the hang itself is silent
+});
+
+test('with the Tindeq the rep starts on the pull, with no countdown and no beep', () => {
+  let start;
+  const tindeq = { targetKgRef: {}, startAutoDetect: a => { start = a; }, stopAutoDetect: jest.fn(),
+    connected: true, force: 18, avgForce: 17.5, peak: 20 };
+  render(<AutoRepSessionView session={repSession} onRepDone={jest.fn()} onAbort={jest.fn()} tindeq={tindeq} unit="kg" />);
+  act(() => start());
+  run(10000, 1000);
+  expect(beeps).toEqual([]);
 });
 
 const hang = (id, restAfterSec) => ({ id, grip: 'Crusher', targetLoadKg: 20, type: 'hang', targetSec: 2,

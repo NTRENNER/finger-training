@@ -37,6 +37,7 @@ import { fmtW, fmtTime, fmtDay, fromDisp, toDisp } from "../ui/format.js";
 import { AWARD_THRESHOLDS } from "../model/sessionAwards.js";
 import { BigTimer, ForceGauge } from "./cards/LiveForceCard.jsx";
 import { useCountdownBeeps } from "../hooks/useCountdownBeeps.js";
+import { playBeep } from "../lib/beep.js";
 
 import { suggestWeight, prescribedLoad } from "../model/prescription.js";
 import { levelTitle } from "../model/levels.js";
@@ -503,6 +504,13 @@ export function ActiveSessionView({ session, onRepDone, onAbort, tindeq, autoSta
     const t = setTimeout(() => setCountdown(c => c - 1), 1000);
     return () => clearTimeout(t);
   }, [repPhase, countdown, startRep, visible]);
+  // You are getting into position, not watching the screen: a beep on 3, 2
+  // and 1, then a longer, higher one at GO, as the rep clock starts.
+  useEffect(() => {
+    if (repPhase !== "countdown" || !visible) return;
+    if (countdown > 0) playBeep(880, 0.12);
+    else playBeep(1320, 0.4);
+  }, [repPhase, countdown, visible]);
 
   // Tracks whether this rep was ended by auto-failure (vs manual tap).
   const autoFailedRef = useRef(false);
