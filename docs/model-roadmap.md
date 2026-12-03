@@ -100,6 +100,39 @@ to retune them continually.
   separate rules; the policy never schedules an opener only to refresh a
   ring.
 
+## Curve fit after the pilot
+
+Short holds (under 30 s) come in about 11% above the curve, and long holds
+(150 s or more) about 10% below it. Source: leak-free, 186 openers from
+2026-06-08 to 2026-12-02, one athlete.
+
+- **Rejected (2026-12-03): fitting the fast and medium time constants.** The
+  short-hold error moved from 10.9% to 10.1% and the gap stayed at +11%, even
+  with the best constants chosen in hindsight. The chosen constants kept
+  changing as data accumulated, so the data cannot pin them down.
+- **Long end.** The same test helped Crusher's long end (error 28% → 9–16%)
+  and hurt Micro's (8.2% → about 10%). That supports a per-grip or personal
+  slow constant (Stage 1).
+- **The gap predates the pilot.** By period: +12% April–May, +13%
+  June–August, +5% September–November 1, +14% in block B. Within a fit,
+  early short holds sit below the curve (Micro April–May 0.78–0.87 of it)
+  and recent ones above it (1.05–1.27). The short end has grown, and a fit
+  that weights all history equally lags behind it. Training, climbing and
+  device versions all changed over that time, so the growth has no single
+  attributable cause.
+- **Candidates,** each through the gates:
+  - a fit that resists outliers;
+  - down-weighting old or outlier short holds;
+  - recency weighting. In an exploratory run, a 60-day half-life cut the
+    short-hold error to 9.7% but cost Micro's long end and Prime.
+- **Carry-over hypothesis (Nathan, 2026-12-03).** Training long holds may
+  raise short-hold strength, which would be a benefit of block B. The pilot
+  measures this directly. Block B's short end changed −0.4% against the
+  yardstick (90% range −79% to +43%), against −2.8% and −3.1% in the two
+  coverage windows, so the effect is not yet detectable. Block A's
+  first-week openers (also a rebound check) and the reverse pair will say
+  more. Stage 2 estimates carry-over.
+
 ## Decision log
 
 Before any further model change, every prescribed session stores the frozen
