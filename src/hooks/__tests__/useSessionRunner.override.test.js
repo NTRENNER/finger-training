@@ -180,3 +180,22 @@ test('ordinary planned dose is immutable across actual overpulls, session edits 
   rows[0].force_recording.session_prescription.reps_per_set = 99;
   expect(rows[1].force_recording.session_prescription).toEqual(snapshot);
 });
+
+test("each session starts unrated: finishing clears the rating and load choice", () => {
+  const {view,addReps}=setup();
+  act(()=>view.result.current.startSession({...cfg,cooked:5,adjustLoadForFatigue:true,plannedLoadByHand:{L:20}}));
+  act(()=>view.result.current.handleRepDone({actualTime:30,avgForce:17.5}));
+  act(()=>view.result.current.handleAbort());
+  expect(view.result.current.phase).toBe('done');
+  expect(addReps.mock.calls[0][0][0]).toMatchObject({session_cooked:5,
+    session_adjustment:{reported_cooked:5,load_choice:'adjust',applied_multiplier:0.875}});
+  expect(view.result.current.config).toMatchObject({cooked:null,adjustLoadForFatigue:false});
+});
+
+test("a start abandoned before any rep keeps the rating for the restart", () => {
+  const {view}=setup();
+  act(()=>view.result.current.startSession({...cfg,cooked:5,adjustLoadForFatigue:true,plannedLoadByHand:{L:20}}));
+  act(()=>view.result.current.handleAbort());
+  expect(view.result.current.phase).toBe('idle');
+  expect(view.result.current.config).toMatchObject({cooked:5,adjustLoadForFatigue:true});
+});

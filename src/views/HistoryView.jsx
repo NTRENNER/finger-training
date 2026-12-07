@@ -1340,7 +1340,8 @@ export function HistoryView({
                 </div>
               </div>
             )}
-            {/* Retroactive cookedness — every session has its own rating
+            {/* How cooked going in, entered or corrected after the fact
+                — every session has its own rating
                 (session_cooked on this session's reps), so a fresh
                 warm-up and a cooked session after climbing on the same
                 day stay separate. A legacy day rating (daily_state) only
@@ -1352,9 +1353,6 @@ export function HistoryView({
                 No session load adjustment was recorded. The day rating is not used to adjust this session’s capacity.
               </div>
             )}
-            {sess.reps?.[0]?.session_adjustment && <div style={{ color: C.muted, fontSize: 12, marginBottom: 8 }}>
-              Ratings can be corrected here without changing how this workout informs future loads.
-            </div>}
             <CookednessSlider
               dayValue={cookedOnDate(sess.date)}
               sessionValue={(() => {

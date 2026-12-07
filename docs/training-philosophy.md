@@ -6,7 +6,7 @@
 - Working efforts are intended to reach RPE 10 or task failure within safe, pain-free loading limits.
 - The individualized strength-duration curve drives exercise prescription.
 - Missing a target is a normal training outcome and an additional data point, not inherently a problem requiring intervention.
-- Cookedness describes session-specific exertion, not general recovery or readiness.
+- Cookedness describes how cooked the athlete is going into a specific session, not general recovery or readiness. It is not an exertion rating: working efforts are RPE 10.
 
 ## 1. Prescription engine
 

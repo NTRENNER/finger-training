@@ -43,7 +43,9 @@ from the existing calendar-week digest.
 - Below-target hold times use neutral styling after the effort. Interruption
   flags and valid-effort completion rules stay intact. No detector, target,
   retry, rest or progression rule changes.
-- Cookedness is labeled as exertion in that session. Stored adjustment
+- Cookedness is labeled as how cooked the athlete was going into that
+  session (changed 2026-12-07: working efforts are RPE 10, so an exertion
+  rating carried no information). Stored adjustment
   snapshots and rating persistence are unchanged.
 - Cadence/volume notes are descriptive, and a lack of flagged data does not
   produce an unsupported assertion of consistency or clean data.

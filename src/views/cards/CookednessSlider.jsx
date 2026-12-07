@@ -1,4 +1,7 @@
-// Retrospective session rating. Each session keeps its own rating
+// How cooked the athlete was going into this session, for when it wasn't
+// rated on the plan card (or to correct that rating). Not an exertion
+// rating: every working rep goes to failure, RPE 10 (2026-12-07).
+// Each session keeps its own rating
 // (reps.session_cooked), so a fresh warm-up and a cooked session after
 // climbing on the same day stay separate. Days rated before ratings moved
 // to sessions show that day rating until the session is given its own.
@@ -29,7 +32,7 @@ export function CookednessSlider({
     }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
         <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 0.5 }}>
-          Cookedness · this session
+          Cooked going in
         </div>
         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
           <div style={{ fontSize: 16, fontWeight: 800, color: effective != null ? C.purple : C.muted }}>
@@ -39,7 +42,7 @@ export function CookednessSlider({
       </div>
       <input
         type="range"
-        aria-label="Session exertion rating"
+        aria-label="Cookedness going into this session"
         min="0" max="10" step="1"
         value={draft}
         onChange={(e) => setDraft(Number(e.target.value))}
@@ -53,8 +56,8 @@ export function CookednessSlider({
         </div>
       )}
       <div style={{ fontSize: 10, color: C.muted, marginTop: 6, lineHeight: 1.4, fontStyle: "italic" }}>
-        Higher = more exertion in this session. This rating describes how the session felt;
-        it does not change your recorded loads or future recommendations.
+        How cooked you were before this session started, if you didn't rate it then.
+        It doesn't change recorded loads or recommendations.
       </div>
     </div>
   );

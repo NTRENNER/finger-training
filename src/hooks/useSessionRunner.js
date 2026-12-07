@@ -395,6 +395,11 @@ export function useSessionRunner({
       } catch { earned = []; }
     }
     setAwards(earned);
+    // Each session gets its own rating (2026-12-07). The finished session's
+    // rating and load choice are already frozen in sessionAdjustmentRef, so
+    // clear the plan card: the next block starts unrated, at the
+    // recommended load, unless the athlete rates it again.
+    setConfig(c => ({ ...c, cooked: null, adjustLoadForFatigue: false }));
     setPhase("done");
   }, [config, history]);
 
