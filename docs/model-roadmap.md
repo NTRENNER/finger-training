@@ -133,6 +133,50 @@ Short holds (under 30 s) come in about 11% above the curve, and long holds
   first-week openers (also a rebound check) and the reverse pair will say
   more. Stage 2 estimates carry-over.
 
+## Fatigue rating after the pilot
+
+Idea (Nathan, 2026-12-07): learn what each athlete means by their fatigue
+rating, instead of applying one fixed rate to everyone.
+
+- **Today.** The plan card has a cookedness slider (0–10) and an explicit
+  choice between "Keep recommended load" (the default) and "Adjust load
+  accordingly". Adjusting applies a fixed 2.5% per point, never more than
+  25% (`src/model/cookedScaling.js`).
+- **Why the earlier learner was removed (September 2026).** It scaled loads
+  by the rating before the pull, so a tired day could not be told apart
+  from a lighter prescription. Most sessions were unrated, and the ratings
+  filled in from the climb log were biased. It ran away.
+- **What makes it learnable now.** The session stores the rating and the
+  load choice. A rated session at the recommended load measures the rating
+  cleanly, and an adjusted one records its cut.
+- **First look (exploratory, one athlete).** Openers against the leak-free
+  curve, adjusted for duration band, by rating:
+
+  | Rating | Openers | Median vs curve |
+  |---|---|---|
+  | Not rated | 115 | +1% |
+  | 0 | 49 | +1% |
+  | 4–6 | 24 (8 days) | +5% |
+  | 7–10 | 39 (14 days) | −7% |
+
+  High ratings carry some signal, but much less than the fixed rate's −20%
+  at 8, and middle ratings show none. The caveats are serious:
+  - since 2026-09-26, only 1 of 55 sessions was rated beforehand;
+  - many ratings were entered for the day after training, so they may
+    describe the session rather than predict it.
+- **Candidate design,** each part through the gates:
+  1. Rate before the opener: one tap on the plan card.
+  2. Learn each athlete's rating-to-opener relationship, starting from
+     the fixed rate and taking over only after about 10 rated days spread
+     across ratings. It must beat the fixed rate leak-free before it
+     changes any load.
+  3. Progression (frozen until 2027-01-24): a session rated tired that
+     ends short repeats the rung instead of lowering the load, as an
+     adjusted session already does.
+  4. Compare against a measured readiness signal: the same-day warm-up
+     Peak Test against recent bests. It needs no rating and may predict
+     shortfalls better.
+
 ## Decision log
 
 Before any further model change, every prescribed session stores the frozen
