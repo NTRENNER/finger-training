@@ -2,7 +2,10 @@ import {trainingPurpose} from '../trainingPurpose.js';
 test('purpose follows ladder rather than a coverage pick it overrides',()=>{
  expect(trainingPurpose({coverageSnap:true},{decision:'advance'}).label).toBe('You hit your target');
  expect(trainingPurpose({},{decision:'step_load'}).text).toMatch(/Increase the load/);
- expect(trainingPurpose({},{decision:'recalibrate'}).label).toBe('Rebuild consistency');
+ expect(trainingPurpose({},{decision:'recalibrate'}).label).toBe('Load adjusted');
+ // A short first rep may be a tired day, so the text never says the load was wrong.
+ expect(trainingPurpose({},{decision:'recalibrate'}).text).toMatch(/fatigue as much as load/);
+ expect(trainingPurpose({},{decision:'recalibrate'}).text).not.toMatch(/did not support|consistency/);
  expect(trainingPurpose({},{decision:'repeat'}).label).toBe('Build consistency');
 });
 test('an overshoot claims a heavier load only when the resolved load is heavier',()=>{

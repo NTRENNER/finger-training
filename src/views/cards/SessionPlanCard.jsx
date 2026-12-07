@@ -601,7 +601,7 @@ export function SessionPlanCard({
       const misses = lb.shortfallHands
         .map(h => `${h} rep 1 ${lb.firstRepSecByHand[h]}s`)
         .join(", ");
-      return `ladder: ${misses} missed the ${lb.firstRepTargetSec}s minimum for a ${ladder.T}s target → next workout lowers load (${loadStr} ${unit}) and repeats ${ladder.reps} reps${raised}${suffix}`;
+      return `ladder: ${misses} ended before the ${lb.firstRepTargetSec}s minimum for a ${ladder.T}s target → next workout lowers load (${loadStr} ${unit}) and repeats ${ladder.reps} reps${raised}${suffix}`;
     }
     if (ladder.decision === "recalibrate_up") {
       return overshoots

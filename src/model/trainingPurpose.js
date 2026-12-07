@@ -4,7 +4,9 @@ import { EMPHASIS_BLOCK_NAME } from './emphasisPilot.js';
 // Explain the decision already made; never change the training prescription.
 export function trainingPurpose(rec, ladder = null, ladderLoads = null) {
   if (ladder) {
-    if (ladder.decision === 'recalibrate') return {label:'Rebuild consistency', text:'Recent efforts did not support the previous load. This session adjusts the load so you can build consistency.'};
+    // Neutral wording (docs/coaching-foundation.md): a short first rep can
+    // come from a tired day as much as from the load, so don't call it wrong.
+    if (ladder.decision === 'recalibrate') return {label:'Load adjusted', text:'Your last first rep ended before the target time, which can be fatigue as much as load. This session lowers the load and keeps the same reps.'};
     if (ladder.decision === 'recalibrate_up' && overshootRaisedHands(ladder, ladderLoads).length > 0) return {label:'You outperformed the load', text:'Your last first rep ran well past the target, so this session raises the load to match it.'};
     if (ladder.decision === 'advance') return {label:'You hit your target', text:"We'll keep the weight the same and add a rep to consolidate your gains."};
     if (ladder.decision === 'step_load') return {label:'Progress a demonstrated ability', text:'You completed the top rung. Increase the load and restart at fewer reps.'};
