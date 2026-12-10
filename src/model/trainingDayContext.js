@@ -3,13 +3,21 @@
 const key = r => `${r.date}|${r.session_id}`;
 const timestamp = value => typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
   ? Date.parse(value) : null;
-export function trainingDayContext(history) {
+// Analysis rule (2026-12-10): different grips load mostly different muscles,
+// so only earlier work on the SAME grip makes an opener "after training".
+// A Crusher or Prime opener after Micro counts as first on its grip. The
+// default (any earlier finger work) is kept for live predictions and the
+// plateau check, which are frozen with the pilot.
+export const ANALYSIS_ORDER_RULE = Object.freeze({ sameGripOnly: true });
+
+export function trainingDayContext(history, { sameGripOnly = false } = {}) {
   const sessions = new Map();
   for (const r of history) {
     if (!r.session_id) continue;
     const k = key(r);
-    if (!sessions.has(k)) sessions.set(k, {date:r.date, starts:[], work:[], grips:new Set()});
+    if (!sessions.has(k)) sessions.set(k, {date:r.date, starts:[], work:[], grips:new Set(), own:new Set()});
     const s = sessions.get(k), start = timestamp(r.session_started_at);
+    if (r.grip) s.own.add(r.grip);
     if (start!=null) s.starts.push(start);
     const repStart = r.rep_timing?.started_at_ms ?? r.force_recording?.activity?.started_at_ms;
     if (Number.isFinite(repStart) && repStart>0) s.starts.push(repStart);
@@ -24,9 +32,10 @@ export function trainingDayContext(history) {
   const entries=[...sessions.entries()].map(([id,s])=>({...s,id,start:s.starts.length?Math.min(...s.starts):null}));
   const contexts=new Map();
   for (const s of entries) {
-    const earlier=entries.filter(p=>p.id!==s.id && p.date===s.date && s.start!=null
+    const relevant=p=>!sameGripOnly || [...p.grips].some(g=>s.own.has(g));
+    const earlier=entries.filter(p=>p.id!==s.id && p.date===s.date && relevant(p) && s.start!=null
       && p.work.some(t=>t!=null && t<s.start));
-    const unknown=entries.some(p=>p.id!==s.id && p.date===s.date && p.work.length && p.work.every(t=>t==null));
+    const unknown=entries.some(p=>p.id!==s.id && p.date===s.date && relevant(p) && p.work.length && p.work.every(t=>t==null));
     contexts.set(s.id,{status:earlier.length?'after_training':s.start==null||unknown?'unknown':'first_recorded',
       earlierSessions:earlier.length, earlierGrips:[...new Set(earlier.flatMap(p=>[...p.grips]))].sort()});
   }

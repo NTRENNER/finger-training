@@ -41,9 +41,9 @@ function robustFit(points,options={},robust=true) {
   }
   return amps;
 }
-export function fitContextualTrend(history,hand,grip,referenceDate,{prepared=false,robust=true}={}) {
+export function fitContextualTrend(history,hand,grip,referenceDate,{prepared=false,robust=true,sameGripOnly=false}={}) {
   const clean=(prepared?history:prepareEvaluationRows(history).rows).filter(r=>r.date<referenceDate);
-  const context=trainingDayContext(clean); // all grips, before filtering capacity evidence
+  const context=trainingDayContext(clean,{sameGripOnly}); // all grips, before filtering capacity evidence
   const all=freshFitReps(clean, { includeLaterSessions: true }).filter(r=>r.grip===grip && sane(r.avg_force_kg)!=null
     && r.actual_time_s>0 && r.actual_time_s<=600
     && ['legacy_measured','measured_force'].includes(loadProvenance(r)));

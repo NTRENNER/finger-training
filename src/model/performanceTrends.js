@@ -1,5 +1,5 @@
 import { fitContextualTrend } from './contextualTrendFit.js';
-import { trainingDayContext } from './trainingDayContext.js';
+import { trainingDayContext, ANALYSIS_ORDER_RULE } from './trainingDayContext.js';
 // Descriptive analysis only. Never used to prescribe loads. Fit the full
 // available history at each date BEFORE applying the chart's visible window.
 import { prepareEvaluationRows } from './evaluationRows.js';
@@ -64,7 +64,7 @@ export const DEFAULT_PERFORMANCE_TREND_MODEL = 'contextOnly';
 // capacity:false skips the per-date whole-curve fits, which only feed _long.
 export function buildPerformanceTrends(history, grips, hand = 'pooled', {model = DEFAULT_PERFORMANCE_TREND_MODEL, onEvidence = null, capacity = true} = {}) {
   const clean = prepareEvaluationRows(history || []).rows;
-  const context = trainingDayContext(clean);
+  const context = trainingDayContext(clean, ANALYSIS_ORDER_RULE);
   const eligibleAt = date => freshFitReps(clean.filter(r=>r.date<=date), { includeLaterSessions: true }).filter(r => grips.includes(r.grip)
     && ['legacy_measured','measured_force'].includes(loadProvenance(r))
     && Number.isFinite(r.avg_force_kg) && r.avg_force_kg > 0
@@ -76,7 +76,7 @@ export function buildPerformanceTrends(history, grips, hand = 'pooled', {model =
     const key = `${grip}|${h}|${date}`;
     if (!cache.has(key)) cache.set(key,model==='original'
       ? fitEstablishedTrend(clean,h,grip,date,{prepared:true})
-      : fitContextualTrend(clean,h,grip,date,{prepared:true,robust:model==='contextRobust'}));
+      : fitContextualTrend(clean,h,grip,date,{prepared:true,robust:model==='contextRobust',...ANALYSIS_ORDER_RULE}));
     return cache.get(key);
   };
   const reconstructedCurve = (grip,h,date,target) => {

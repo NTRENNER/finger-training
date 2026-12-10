@@ -82,7 +82,13 @@ test('evaluation uses earlier days and separates session contexts; chart default
  const b=evaluateContextualTrends([...h,earlier,{...held,avg_force_kg:100}],[{...observation,actual:100}]);
  expect(a.observations[0].predictions).toEqual(b.observations[0].predictions);
  expect(a.byContext.after_training.original.observations).toBe(1);
- const complete=[...h,earlier,{...held,avg_force_kg:held.avg_force_kg*.5}];
+ // The Analysis chart counts only earlier work on the same grip (2026-12-10):
+ // after Crusher the Micro opener is first on its grip, after Micro it is not.
+ const weak={...held,avg_force_kg:held.avg_force_kg*.5};
+ const afterCrusher=[...h,earlier,weak];
+ expect(buildPerformanceTrends(afterCrusher,['Micro'],'L',{model:'original'}).at(-1).Micro_long)
+   .toEqual(buildPerformanceTrends(afterCrusher,['Micro'],'L').at(-1).Micro_long);
+ const complete=[...h,row(30,{id:'prior-micro'}),weak];
  const defaultRows=buildPerformanceTrends(complete,['Micro'],'L');
  expect(buildPerformanceTrends(complete,['Micro'],'L',{model:'contextOnly'})).toEqual(defaultRows);
  expect(buildPerformanceTrends(complete,['Micro'],'L',{model:'original'}).at(-1).Micro_long).not.toEqual(defaultRows.at(-1).Micro_long);

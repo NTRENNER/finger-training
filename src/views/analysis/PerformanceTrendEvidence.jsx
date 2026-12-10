@@ -6,8 +6,8 @@ import { DURATION_BAND_LABELS } from '../../model/performanceTrendEvidence.js';
 
 const handLabel = hand => hand === 'L' ? 'Left' : hand === 'R' ? 'Right' : hand;
 export const CONTEXT_LABELS = {
-  first_recorded: 'First recorded finger session',
-  after_training: 'After earlier finger training',
+  first_recorded: 'First session on this grip that day',
+  after_training: 'After earlier training on this grip',
   unknown: 'Session order unknown',
 };
 export const BAND_LABELS = DURATION_BAND_LABELS;

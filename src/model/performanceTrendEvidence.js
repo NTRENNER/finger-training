@@ -5,7 +5,7 @@
 import { buildPerformanceTrends, DEFAULT_PERFORMANCE_TREND_MODEL } from './performanceTrends.js';
 import { fitEstablishedTrend, TREND_EXPERIMENT } from './capacityTrendFit.js';
 import { fitContextualTrend } from './contextualTrendFit.js';
-import { trainingDayContext } from './trainingDayContext.js';
+import { trainingDayContext, ANALYSIS_ORDER_RULE } from './trainingDayContext.js';
 import { loadProvenance } from './forceRecording.js';
 import { computeBalancedCurveScore, predForceThreeExp } from './threeExp.js';
 import { ZONE_KEYS, ZONE_REF_T, zoneOf } from './zones.js';
@@ -95,7 +95,7 @@ function localSupport(rows, duration) {
 }
 
 function evidenceFor(snapshot) {
-  const context = trainingDayContext(snapshot.history.filter(row => row.date <= snapshot.date));
+  const context = trainingDayContext(snapshot.history.filter(row => row.date <= snapshot.date), ANALYSIS_ORDER_RULE);
   const perHand = snapshot.hands.map((hand, index) => {
     const own = snapshot.eligible.filter(row => row.hand === hand);
     const durations = own.map(row => row.actual_time_s);
@@ -172,7 +172,7 @@ function baselineStability(snapshot, evidence, model) {
       const fit = model === 'original'
         ? fitEstablishedTrend(retained, hand, snapshot.grip, nextDate(snapshot.date), { prepared: true })
         : fitContextualTrend(retained, hand, snapshot.grip, nextDate(snapshot.date),
-          { prepared: true, robust: model === 'contextRobust' });
+          { prepared: true, robust: model === 'contextRobust', ...ANALYSIS_ORDER_RULE });
       return fit ? computeBalancedCurveScore(fit.established) : null;
     });
     if (!scores.every(score => Number.isFinite(score) && score > 0)) {

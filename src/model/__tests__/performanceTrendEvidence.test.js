@@ -125,8 +125,14 @@ test('individual observations preserve eligibility, pre-day expectations, durati
   const observations = result.observations.filter(item => item.date === date(12));
   expect(observations).toHaveLength(2);
   const scoredObservation = observations.find(item => item.id === scored.id);
+  // Only earlier work on the same grip counts (2026-12-10): the invalid
+  // Crusher sessions that morning make this opener "after training", and the
+  // earlier Micro session, another grip, is not listed.
   expect(scoredObservation).toMatchObject({ id: scored.id, hand: 'R', duration: 121,
-    durationBand: 'long', context: 'after_training', earlierGrips: expect.arrayContaining(['Micro']) });
+    durationBand: 'long', context: 'after_training', earlierGrips: ['Crusher'] });
+  const afterMicroOnly = buildPerformanceTrendAnalysis([...records, earlier, scored], ['Crusher'])
+    .observations.find(item => item.id === scored.id);
+  expect(afterMicroOnly).toMatchObject({ context: 'first_recorded', earlierGrips: [] });
   expect(observations.find(item => item.id === 'outside-L')).toMatchObject({ extrapolated: true });
   const changed = buildPerformanceTrendAnalysis([...records, earlier, { ...scored, avg_force_kg: scored.avg_force_kg * 0.8 }], ['Crusher']);
   const changedObservation = changed.observations.find(item => item.id === scored.id);

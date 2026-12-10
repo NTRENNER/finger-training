@@ -70,7 +70,7 @@ function makeAnalysis(scores = [100, 110, 120, 116, 112, 110]) {
     id: `hold-${index}`, date: row.date, timestamp: row.timestamp, grip: 'Micro', hand: index % 2 ? 'R' : 'L',
     duration: durations[index], durationBand: index < 2 ? 'short' : index < 4 ? 'medium' : 'long',
     force: 20, expectedForce: 25, deviation: -20,
-    context: ['first_recorded', 'after_training', 'unknown'][index % 3], earlierGrips: index % 3 === 1 ? ['Crusher'] : [],
+    context: ['first_recorded', 'after_training', 'unknown'][index % 3], earlierGrips: index % 3 === 1 ? ['Micro'] : [],
     recordingCompatibility: 'Legacy recording interval; stopping details may be unknown.',
   }));
   return { rows, observations };
@@ -146,7 +146,7 @@ test('point details expose the compact comparison fields without a duplicate ins
   expect(within(details).getByText('20.0 kg')).toBeInTheDocument();
   expect(within(details).getByText('25.0 kg')).toBeInTheDocument();
   expect(within(details).getByText('160 s')).toBeInTheDocument();
-  expect(within(details).getByText('After earlier finger training')).toBeInTheDocument();
+  expect(within(details).getByText('After earlier training on this grip')).toBeInTheDocument();
   expect(within(details).queryByText('Expectation source')).not.toBeInTheDocument();
   expect(within(details).queryByText(/Earlier recorded finger training/)).not.toBeInTheDocument();
   expect(screen.queryByText('Inspect opening-hold measurements')).not.toBeInTheDocument();
