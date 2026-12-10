@@ -146,6 +146,23 @@ to retune them continually.
     trained keeps its old ladder. Owner's call (2026-12-10): training the
     other domains may maintain it; decide with more evidence.
   - Version: progression moved to 3.
+- **Ladder pins respect demonstrated capacity** (decided 2026-12-10, during
+  the freeze, pilot included). A pinned ladder load never sits below the
+  best load recently held for this long or longer, the floor every other
+  prescription already used. The peak-force ceiling still wins over it.
+  - Why: one athlete's left-hand Power load was stuck at 8.6 lb for seven
+    months. A 1.6 s false start set it, incomplete sessions kept it, and
+    pulling 25–31 lb against it varied force by more than 10% between reps,
+    so each new session was incomplete again. That hand had held 37.5 lb
+    for 62 s. The new card: 37.5 / 44.3 lb.
+  - Pilot effect, accepted by the owner: on the pilot days 75 of 1,118
+    hand-day loads rose, by 0.7–7.9% (median 5.3%), from five ladders (Prime
+    Power/Strength right 8.4 → 8.8 lb; Micro 160 s left 13.9 → 15.0 lb;
+    Crusher 220 s 28.4 / 29.5 → 29.8 lb; Micro 220 s right 13.9 → 14.1 lb).
+    No ladder decision changed. Record it when analysing block A.
+  - Partly addresses "the ladder lags capacity" (post-pilot list); the 10%
+    force-consistency rule that kept the session incomplete is unchanged.
+  - Version: progression moved to 4.
 - **Outcome windows** after a session or block:
   - acute, days 2–7: fatigue, not adaptation; recorded but not learned from;
   - adaptation, days 8–21: fresh openers scored against the curve frozen

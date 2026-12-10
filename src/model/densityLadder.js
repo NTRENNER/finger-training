@@ -63,7 +63,8 @@ import { progressionSetEvidence, recordedSessionPrescription } from "./progressi
 // history. Stored with every session decision (docs/model-roadmap.md).
 // 2 (2026-12-10): typed-in and planned loads are complete progression evidence.
 // 3 (2026-12-10): the first session after a break restarts the ladder.
-export const PROGRESSION_VERSION = 3;
+// 4 (2026-12-10): a pinned load never sits below demonstrated capacity.
+export const PROGRESSION_VERSION = 4;
 
 export const LADDER_MIN_REPS = 4;
 export const LADDER_MAX_REPS = 6;
@@ -130,7 +131,7 @@ function returnLadder(history, grip, away, expectedHands) {
       expectedHands: hands, missingHands: [], earlierSessionHands: [], shortfallHands: [],
       overshootHands: [], boundedByHand: {}, droppedByHand: {}, firstRepSecByHand: {},
       lastRepSecByHand: {}, repCountByHand: {}, unevenRepCounts: false, incomplete: false,
-      evidenceByHand: {}, adjustedSession: false, restoredPlanByHand: {},
+      evidenceByHand: {}, adjustedSession: false, restoredPlanByHand: {}, flooredByHand: {},
     },
   };
 }
@@ -431,22 +432,36 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
   // by design ("same weight, more reps" must not drift with the
   // curve), but it must still respect the same PHYSICS the engine
   // enforces: the peak-force ceiling and the long-hold endurance-tail
-  // ceiling (PR #41 — which the pin path silently escaped). Ceilings
-  // only: the demonstrated-capacity floor is NOT applied as a lift,
-  // because pinning deliberately holds the user's last actual load
-  // even when they've demonstrated more (the engine's floor still
-  // raises the endurance ceiling before it clamps, same as capValue).
+  // ceiling (PR #41 — which the pin path silently escaped).
+  //
+  // DEMONSTRATED-CAPACITY FLOOR (2026-12-10, per Nathan). A pin never sits
+  // below the best load recently held for this long or longer, the same
+  // floor-then-cap order as every other prescription (capValue). Until
+  // then the floor was left out so a pin held the last actual load even
+  // after more was shown. That trapped one athlete's left hand for seven
+  // months: a 1.6 s false start set a 9 lb Power load, incomplete sessions
+  // kept it, and pulling 25-31 lb against it varied force by more than 10%,
+  // so each new session was incomplete again. Measured 37.5 lb for 62 s
+  // put the floor at that load. On the owner's pilot days it raised 75 of
+  // 415 pins, mostly by about a pound.
   const boundedByHand = {};
+  const flooredByHand = {};
   for (const [h, kg] of Object.entries(loadByHand)) {
     const b = loadBounds(history, h, grip, T);
     let bounded = kg;
+    if (b.floorKg != null && bounded < b.floorKg) {
+      bounded = b.floorKg;
+      flooredByHand[h] = { from: kg, to: round1(Math.min(b.floorKg, b.peakCapKg ?? Infinity)) };
+    }
     if (b.peakCapKg != null && bounded > b.peakCapKg) bounded = b.peakCapKg;
     if (b.endCeilKg != null) {
       const ec = b.floorKg != null ? Math.max(b.endCeilKg, b.floorKg) : b.endCeilKg;
       if (bounded > ec) bounded = ec;
     }
     bounded = round1(bounded);
-    if (bounded !== kg) boundedByHand[h] = { from: kg, to: bounded };
+    if (bounded < kg) boundedByHand[h] = { from: kg, to: bounded };
+    if (flooredByHand[h] && bounded <= kg) delete flooredByHand[h];
+    else if (flooredByHand[h]) flooredByHand[h].to = bounded;
     loadByHand[h] = bounded;
   }
 
@@ -473,6 +488,8 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
       overshootHands,
       // Hands whose pin was clamped by the engine bounds: { from, to }.
       boundedByHand,
+      // Hands whose pin was raised to demonstrated capacity: { from, to }.
+      flooredByHand,
       expectedHands: requiredHands,
       missingHands,
       earlierSessionHands,

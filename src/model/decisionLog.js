@@ -89,7 +89,8 @@ export function buildSessionDecision({
     constraints: ladder ? {
       ladder_decision: ladder.decision, ladder_reps: ladder.reps,
       overshoot_hands: lb?.overshootHands ?? [], shortfall_hands: lb?.shortfallHands ?? [],
-      bounded_by_hand: lb?.boundedByHand ?? {}, incomplete: !!lb?.incomplete,
+      bounded_by_hand: lb?.boundedByHand ?? {}, floored_by_hand: lb?.flooredByHand ?? {},
+      incomplete: !!lb?.incomplete,
     } : {},
     curve: curveSnapshot(history, grip, selected?.t_s, freshMap, threeExpPriors),
   };

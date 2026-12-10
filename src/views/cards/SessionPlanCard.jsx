@@ -595,6 +595,10 @@ export function SessionPlanCard({
     if (Object.keys(lb.boundedByHand || {}).length) {
       notes.push("pin capped by the engine's load ceiling");
     }
+    const floored = Object.keys(lb.flooredByHand || {});
+    if (floored.length) {
+      notes.push(`${floored.join("/")} raised to a load you've already held this long`);
+    }
     const suffix = notes.length ? ` — ${notes.join("; ")}` : "";
     const repOnes = hands => hands.map(h => `${h} rep 1 ${lb.firstRepSecByHand[h]}s`).join(", ");
     const overshoots = repOnes(overshootRaisedHands(ladder, ladderPlanLoadByHand));
