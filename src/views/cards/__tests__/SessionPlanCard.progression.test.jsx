@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { SessionPlanCard } from '../SessionPlanCard.jsx';
 import { computeDensityLadder } from '../../../model/densityLadder.js';
 import { ZONE_REF_T, TRAINING_ZONE_KEYS } from '../../../model/zones.js';
+jest.mock('../../../util.js', () => ({ ...jest.requireActual('../../../util.js'), today: () => '2026-10-01' }));
 jest.mock('../../../model/coaching.js', () => ({ coachingRecommendationContinuous: () => ({
   zone: 'power', T: 30, loadByHand: { L: 30, R: 30 }, reasons: [],
 }) }));

@@ -56,13 +56,14 @@ import { recordedAdjustment } from "./cookedScaling.js";
 // Engine bounds + shortfall test (July 2026 — see the RE-PIN GUARD
 // comment below). prescription.js does not import this module, so the
 // dependency is acyclic.
-import { loadBounds, isShortfall, SHORTFALL_TOL } from "./prescription.js";
+import { loadBounds, isShortfall, SHORTFALL_TOL, EMPIRICAL_LOOKBACK_DAYS } from "./prescription.js";
 import { progressionSetEvidence, recordedSessionPrescription } from "./progressionEvidence.js";
 
 // Bump when the ladder's load or rung decision can change for the same
 // history. Stored with every session decision (docs/model-roadmap.md).
 // 2 (2026-12-10): typed-in and planned loads are complete progression evidence.
-export const PROGRESSION_VERSION = 2;
+// 3 (2026-12-10): the first session after a break restarts the ladder.
+export const PROGRESSION_VERSION = 3;
 
 export const LADDER_MIN_REPS = 4;
 export const LADDER_MAX_REPS = 6;
@@ -80,6 +81,59 @@ export const LADDER_LOAD_STEP_FRAC = 0.05;
 // guarantee a modest reduction rather than repeating the known-high
 // load indefinitely.
 export const LADDER_RECALIBRATION_STEP_FRAC = 0.05;
+
+// ── RETURN AFTER A BREAK (2026-12-10, per Nathan) ────────────
+// After more than LADDER_BREAK_DAYS without training a grip, the first
+// session back does not continue any ladder from before the break. It runs
+// the engine's chosen time at the bottom rung, one recalibration step under
+// the curve, and its holds re-anchor the curve and restart the ladder. The
+// window is the curve's anchor window: past it the curve no longer follows
+// the last session, and without this rule a year off still said "advance".
+// Pooled data held only 8 returns after more than four weeks off a grip
+// (2026-12-10), too few to fit a detraining rate, so the step is the
+// existing 5% rather than a time-based discount. Only the first session
+// back: later sessions continue each hold length's own ladder, including
+// ones last trained before the break.
+export const LADDER_BREAK_DAYS = EMPIRICAL_LOOKBACK_DAYS;
+const dayNumber = ymd => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd || "");
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : null;
+};
+
+// Days since this grip was last trained, when more than LADDER_BREAK_DAYS;
+// otherwise null.
+export function daysAwayFromGrip(history, grip, today) {
+  const t = dayNumber(today);
+  if (t == null) return null;
+  let last = null;
+  for (const r of history || []) {
+    if (r && r.grip === grip && r.date && r.date <= today && (last == null || r.date > last)) last = r.date;
+  }
+  if (!last) return null;
+  const days = Math.round(t - dayNumber(last));
+  return days > LADDER_BREAK_DAYS ? { days, lastDate: last } : null;
+}
+
+function returnLadder(history, grip, away, expectedHands) {
+  const hands = Array.isArray(expectedHands) && expectedHands.length > 0
+    ? [...new Set(expectedHands.filter(h => h === "L" || h === "R"))]
+    : [...new Set((history || []).filter(r => r?.grip === grip && r.date === away.lastDate)
+      .map(r => (r.hand === "R" ? "R" : "L")))].sort();
+  return {
+    T: null, // the engine's time, not the last one before the break
+    reps: LADDER_MIN_REPS,
+    loadByHand: {},
+    previousLoadByHand: {},
+    decision: "return",
+    basis: {
+      date: away.lastDate, daysAway: away.days,
+      expectedHands: hands, missingHands: [], earlierSessionHands: [], shortfallHands: [],
+      overshootHands: [], boundedByHand: {}, droppedByHand: {}, firstRepSecByHand: {},
+      lastRepSecByHand: {}, repCountByHand: {}, unevenRepCounts: false, incomplete: false,
+      evidenceByHand: {}, adjustedSession: false, restoredPlanByHand: {},
+    },
+  };
+}
 
 // ── OVERSHOOT RECALIBRATION (October 2026, per Nathan) ───────
 // The mirror of the re-pin guard. A fresh rep 1 that ran well past T
@@ -168,8 +222,11 @@ function latestSessionInZone(history, grip, zoneKey) {
 //     },
 //   }
 export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
-  const { expectedHands = null } = opts;
+  const { expectedHands = null, today = null } = opts;
   if (!grip || !zoneKey) return null;
+  // `today` (the plan's local date) enables the return-after-a-break rule.
+  const away = today ? daysAwayFromGrip(history, grip, today) : null;
+  if (away) return returnLadder(history, grip, away, expectedHands);
   const sess = latestSessionInZone(firstTrainingSessionRows(history), grip, zoneKey);
   if (!sess) return null;
 
@@ -238,7 +295,7 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
   // An incomplete attempt consumes its turn but cannot re-award the prior
   // success or erase its rung. New rows freeze the attempted count; for old
   // partial rows the prior earned prescription is the best available receipt.
-  const priorLadder = incomplete ? computeDensityLadder(historyBefore, grip, zoneKey, opts) : null;
+  const priorLadder = incomplete ? computeDensityLadder(historyBefore, grip, zoneKey, { ...opts, today: null }) : null;
   const plannedCounts = sess.reps.map(recordedSessionPrescription).filter(Boolean).map(p => p.reps_per_set);
   const prevReps = plannedCounts.length ? Math.max(...plannedCounts)
     : Math.max(0, ...presentCounts, ...(incomplete && priorLadder ? [priorLadder.reps] : []));
@@ -454,6 +511,11 @@ export function resolveDensityLadderLoads(ladder, curveLoadByHand = {}) {
   const overshootHands = new Set(ladder.basis?.overshootHands || []);
 
   for (const h of hands) {
+    if (ladder.decision === "return") {
+      const curve = Number(curveLoadByHand?.[h]);
+      if (curve > 0) out[h] = round1(curve * (1 - LADDER_RECALIBRATION_STEP_FRAC));
+      continue;
+    }
     const pinned = Number(ladder.loadByHand?.[h]);
     if (pinned > 0) {
       out[h] = round1(pinned);

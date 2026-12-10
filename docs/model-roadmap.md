@@ -127,6 +127,25 @@ to retune them continually.
   - Still measured-only, by choice: the demonstrated-capacity floor, the
     recovery model, the volume and capacity experiments, and the research
     evaluators. They run in the background or only in research.
+- **Return after a break** (decided 2026-12-10, during the freeze). After
+  more than 30 days without training a grip (the curve's anchor window), the
+  first session back does not continue any ladder from before the break. It
+  runs the engine's chosen time at 4 reps, 5% under the curve, and its holds
+  re-anchor the curve and restart the ladder.
+  - Why: the app ignored breaks. A replay gave the same card after 45, 120
+    and 365 days off, and the ladder still said "advance" after a year.
+  - No detraining rate: pooled data held only 8 returns after more than four
+    weeks off a grip (7 after 29–59 days, 1 after 60–119), too few to fit
+    one. The step is the ladder's existing 5% recalibration.
+  - The owner's returns (exploratory: 4 returns, 8 hand openers) ran −2% to
+    −43% against the curve, median −10%. So 5% is a cautious minimum;
+    revisit as returns accumulate.
+  - Freeze check: identical ladders, loads and pilot choices every day from
+    2026-11-01 to 2026-12-03. The owner had no 30-day break in that period.
+  - Not changed: a hold length left untrained while the rest of the grip is
+    trained keeps its old ladder. Owner's call (2026-12-10): training the
+    other domains may maintain it; decide with more evidence.
+  - Version: progression moved to 3.
 - **Outcome windows** after a session or block:
   - acute, days 2–7: fatigue, not adaptation; recorded but not learned from;
   - adaptation, days 8–21: fresh openers scored against the curve frozen

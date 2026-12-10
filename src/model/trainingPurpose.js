@@ -6,6 +6,7 @@ export function trainingPurpose(rec, ladder = null, ladderLoads = null) {
   if (ladder) {
     // Neutral wording (docs/coaching-foundation.md): a short first rep can
     // come from a tired day as much as from the load, so don't call it wrong.
+    if (ladder.decision === 'return') return {label:'Back after a break', text:'This session starts a little under your curve at the first rung. How long you hold today resets your loads.'};
     if (ladder.decision === 'recalibrate') return {label:'Load adjusted', text:'Your last first rep ended before the target time, which can be fatigue as much as load. This session lowers the load and keeps the same reps.'};
     if (ladder.decision === 'recalibrate_up' && overshootRaisedHands(ladder, ladderLoads).length > 0) return {label:'You outperformed the load', text:'Your last first rep ran well past the target, so this session raises the load to match it.'};
     if (ladder.decision === 'advance') return {label:'You hit your target', text:"We'll keep the weight the same and add a rep to consolidate your gains."};

@@ -152,5 +152,6 @@ export function pilotLabel(step) {
 // A domain's ladder carries over only at the pilot's target time; at any
 // other time the session restarts at the target and the ladder re-pins there.
 export function pilotUsesLadder(rec, ladder) {
-  return !rec?.pilot || !ladder || ladder.T === rec.T;
+  // A return-after-a-break ladder has no time of its own (T null).
+  return !rec?.pilot || !ladder || ladder.T == null || ladder.T === rec.T;
 }

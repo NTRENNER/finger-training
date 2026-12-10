@@ -67,6 +67,7 @@ import { suggestCookedFromClimbs } from "../../model/climbingFatigue.js";
 import {
   computeDensityLadder, resolveDensityLadderLoads, overshootRaisedHands,
   LADDER_MAX_REPS, LADDER_MIN_REPS, LADDER_LOAD_STEP_FRAC,
+  LADDER_RECALIBRATION_STEP_FRAC,
 } from "../../model/densityLadder.js";
 import { buildSessionDecision } from "../../model/decisionLog.js";
 import { EMPHASIS_BLOCK_NAME, pilotLabel, pilotRecommendation, pilotStep, pilotUsesLadder } from "../../model/emphasisPilot.js";
@@ -227,7 +228,7 @@ export function SessionPlanCard({
   const ladder = useMemo(
     () => {
       if (!grip || !activeZone || isPeakTest || rec?.boundaryProbe) return null;
-      const domainLadder = computeDensityLadder(history, grip, activeZone, { expectedHands });
+      const domainLadder = computeDensityLadder(history, grip, activeZone, { expectedHands, today: today() });
       // The pilot's session runs at its fixed target time; a ladder pinned
       // at another time starts over there.
       return isZoneOverridden || pilotUsesLadder(rec, domainLadder) ? domainLadder : null;
@@ -286,12 +287,13 @@ export function SessionPlanCard({
 
   const rows = useMemo(() => markUncertainDomainTimes(curveRows?.map(row => {
     if (row.deferredReason || rec?.boundaryProbe || !TRAINING_ZONE_KEYS.includes(row.key)) return row;
-    const domainLadder = computeDensityLadder(history, grip, row.key, { expectedHands });
+    const domainLadder = computeDensityLadder(history, grip, row.key, { expectedHands, today: today() });
     if (!domainLadder) return row;
+    const ladderT = domainLadder.T ?? row.T;
     const curveLoads = Object.fromEntries(["L", "R"].map(h => [h,
-      prescription(history, h, grip, domainLadder.T, { freshMap, threeExpPriors })?.value ?? null]));
+      prescription(history, h, grip, ladderT, { freshMap, threeExpPriors })?.value ?? null]));
     const loads = resolveDensityLadderLoads(domainLadder, curveLoads);
-    return { ...row, T: domainLadder.T, reps: domainLadder.reps, ladder: domainLadder, resolvedLoads: loads,
+    return { ...row, T: ladderT, reps: domainLadder.reps, ladder: domainLadder, resolvedLoads: loads,
       L: loads?.L != null ? loads.L * loadMultiplier : row.L,
       R: loads?.R != null ? loads.R * loadMultiplier : row.R };
   }), n => fmtW(n, unit)), [curveRows, rec, history, grip, expectedHands, freshMap, threeExpPriors, loadMultiplier, unit]);
@@ -597,6 +599,9 @@ export function SessionPlanCard({
     const repOnes = hands => hands.map(h => `${h} rep 1 ${lb.firstRepSecByHand[h]}s`).join(", ");
     const overshoots = repOnes(overshootRaisedHands(ladder, ladderPlanLoadByHand));
     const raised = overshoots ? `; ${overshoots} ran well past it, so that hand's load rises` : "";
+    if (ladder.decision === "return") {
+      return `ladder: first session in ${lb.daysAway} days → ${ladder.reps} reps, ${Math.round(LADDER_RECALIBRATION_STEP_FRAC * 100)}% under your curve (${loadStr} ${unit})`;
+    }
     if (ladder.decision === "recalibrate") {
       const misses = lb.shortfallHands
         .map(h => `${h} rep 1 ${lb.firstRepSecByHand[h]}s`)
@@ -863,7 +868,7 @@ export function SessionPlanCard({
         const recLadder = isOverridden ? rowLadder : ladder;
         const recommendedLoads = isOverridden ? (rowLadder ? recommendedRow?.resolvedLoads : null) : ladderPlanLoadByHand;
         const purpose = rec.peakTest ? { label: 'Measure your peak', text: 'Three brief pulls per hand help us measure your maximum force.' } : trainingPurpose(rec, recLadder, recommendedLoads);
-        const recT = recLadder ? recLadder.T : rec.T;
+        const recT = recLadder?.T ?? rec.T;
         let recLoadKg, recL, recR;
         if (recLadder && recommendedLoads) {
           recL = recommendedLoads.L != null ? recommendedLoads.L * recMult : null;

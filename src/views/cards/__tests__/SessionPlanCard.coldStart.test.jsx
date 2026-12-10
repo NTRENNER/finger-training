@@ -139,6 +139,8 @@ test("clicking the starred zone tile selects its displayed reference time", asyn
 // Typed-in loads are real loads (2026-12-10): they fit the curve, and with no
 // force gauge in the history the cold start skips the Peak Test.
 test('three typed-in sessions fit the curve and skip the Peak Test', async()=>{
+ // Planned a few days after the last session, inside the return-after-a-break window.
+ jest.useFakeTimers().setSystemTime(new Date(2026,7,8,7,30));
  const history=['2026-08-01','2026-08-03','2026-08-05'].flatMap(date=>['L','R'].map(hand=>({
   id:date+hand,session_id:date,date,grip:'Prime',hand,set_num:1,rep_num:1,
   target_duration:160,actual_time_s:160,manual_load_kg:12,avg_force_kg:null,
@@ -152,4 +154,5 @@ test('three typed-in sessions fit the curve and skip the Peak Test', async()=>{
  await waitFor(()=>expect(onApplyPlan).toHaveBeenCalled());
  expect(onApplyPlan.mock.calls.at(-1)[0].targetTime).toBeGreaterThan(0);
  expect(document.body).toHaveTextContent('L12.0R12.0');
+ jest.useRealTimers();
 });

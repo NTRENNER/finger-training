@@ -10,7 +10,7 @@ jest.mock('../../../util.js', () => ({ ...jest.requireActual('../../../util.js')
 
 const goals = Object.fromEntries(TRAINING_ZONE_KEYS.map(key => [key, { label: key, color: '#fff', refTime: ZONE_REF_T[key] }]));
 const ladderSession = ['L', 'R'].flatMap(hand => Array.from({ length: 4 }, (_, i) => ({
-  id: `${hand}-${i}`, session_id: 'strength', date: '2026-09-20', grip: 'Micro', hand,
+  id: `${hand}-${i}`, session_id: 'strength', date: '2026-10-20', grip: 'Micro', hand,
   set_num: 1, rep_num: i + 1, target_duration: 110, actual_time_s: i ? 60 : 110,
   avg_force_kg: 20, prescribed_load_kg: 20, rest_s: 20,
 })));
