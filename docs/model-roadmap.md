@@ -155,11 +155,13 @@ to retune them continually.
     pulling 25–31 lb against it varied force by more than 10% between reps,
     so each new session was incomplete again. That hand had held 37.5 lb
     for 62 s. The new card: 37.5 / 44.3 lb.
-  - Pilot effect, accepted by the owner: on the pilot days 75 of 1,118
-    hand-day loads rose, by 0.7–7.9% (median 5.3%), from five ladders (Prime
-    Power/Strength right 8.4 → 8.8 lb; Micro 160 s left 13.9 → 15.0 lb;
-    Crusher 220 s 28.4 / 29.5 → 29.8 lb; Micro 220 s right 13.9 → 14.1 lb).
-    No ladder decision changed. Record it when analysing block A.
+  - Pilot effect, accepted by the owner: on the pilot days 87 of 1,118
+    hand-day loads rose, by 0.7–7.9% (median 5.3%), from six ladders (Prime
+    Power/Strength right 8.4 → 8.8 lb; Micro 160 s left 13.9 → 15.0 lb and
+    right 14.1 → 15.2 lb; Crusher 220 s 28.4 / 29.5 → 29.8 lb; Micro 220 s
+    right 13.9 → 14.1 lb). No ladder decision changed. Replayed on
+    training-only history (warm-up pulls excluded, as in the app), which
+    reproduces every stored plan. Record it when analysing block A.
   - Partly addresses "the ladder lags capacity" (post-pilot list); the 10%
     force-consistency rule that kept the session incomplete is unchanged.
   - Version: progression moved to 4.
