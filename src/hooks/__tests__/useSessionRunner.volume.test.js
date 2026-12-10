@@ -78,7 +78,7 @@ test.each([true, false])('a full five-minute break starts automatically after bo
     expect(rows.filter(r => r.hand === hand).every(r => r.prescribed_load_kg === (hand === 'L' ? 20 : 22))).toBe(true);
   }
   expect(rows.every(r => r.force_recording.volume_beta.experiment_id === 'pilot-1')).toBe(true);
-  expect(freshFitReps(rows)).toHaveLength(connected ? 2 : 0);
+  expect(freshFitReps(rows)).toHaveLength(2);
   expect(freshFitReps(rows).every(r => r.set_num === 1)).toBe(true);
   act(() => view.result.current.handleNextSet());
   expect(view.result.current).toMatchObject({ phase: 'done', currentSet: 2 });

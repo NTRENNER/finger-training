@@ -59,7 +59,8 @@ export const THREE_EXP_LAMBDA_DEFAULT = 100;
 export const THREE_EXP_SLOW_TAU_S = 480;
 // Bump when the curve fit's behavior changes (time constants, priors,
 // shrinkage). Stored with every session decision (docs/model-roadmap.md).
-export const CURVE_MODEL_VERSION = 1;
+// 2 (2026-12-10): typed-in and planned loads are fit like measured ones.
+export const CURVE_MODEL_VERSION = 2;
 export const THREE_EXP_TAUS = [
   PHYS_MODEL_DEFAULT.tauD.fast,    // 10s
   PHYS_MODEL_DEFAULT.tauD.medium,  // 30s

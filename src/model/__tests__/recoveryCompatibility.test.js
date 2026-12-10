@@ -10,11 +10,14 @@ import { isCapacityEvidenceRep } from '../forceRecording.js';
 // assertions intentionally expose the pending legacy-recovery regression;
 // do not change them to expect exclusion merely to make the suite green.
 const eligibleShapes = new Set(['measured', 'legacy', 'legacy_nullable']);
+// Typed-in loads count as capacity evidence (2026-12-10); the recovery model
+// still requires measured force.
+const capacityShapes = new Set([...eligibleShapes, 'manual']);
 
 describe.each(RECOVERY_ROW_SHAPES)('%s storage-shaped recovery evidence', shape => {
   const rows = () => recoveryRows(shape);
   test('failure-capacity eligibility respects source and interruptions', () => {
-    expect(isCapacityEvidenceRep(rows()[0])).toBe(eligibleShapes.has(shape));
+    expect(isCapacityEvidenceRep(rows()[0])).toBe(capacityShapes.has(shape));
   });
   test('comparable sequences preserve usable history without admitting nominal or interrupted openers', () => {
     expect(recoveryEvidence(rows()).eligible).toBe(eligibleShapes.has(shape));

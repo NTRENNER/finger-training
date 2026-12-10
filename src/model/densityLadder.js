@@ -61,7 +61,8 @@ import { progressionSetEvidence, recordedSessionPrescription } from "./progressi
 
 // Bump when the ladder's load or rung decision can change for the same
 // history. Stored with every session decision (docs/model-roadmap.md).
-export const PROGRESSION_VERSION = 1;
+// 2 (2026-12-10): typed-in and planned loads are complete progression evidence.
+export const PROGRESSION_VERSION = 2;
 
 export const LADDER_MIN_REPS = 4;
 export const LADDER_MAX_REPS = 6;
@@ -218,6 +219,12 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
     firstRepSecByHand[h] = Number(first.actual_time_s) || 0;
     lastRepSecByHand[h] = Number(last.actual_time_s) || 0;
   }
+  // A hand can be missing only because it trained this grip in an earlier
+  // session that day, so this session's reps on it were not fresh. Reported
+  // for the Why line; the decision is the same.
+  const sessionKey = sess.reps[0].session_id;
+  const earlierSessionHands = sessionKey ? missingHands.filter(h => (history || []).some(r =>
+    r && r.grip === grip && r.hand === h && r.date === sess.date && r.session_id === sessionKey)) : [];
   const presentCounts = Object.values(repCountByHand).filter(n => n > 0);
   const evidenceByHand = Object.fromEntries(requiredHands.map(h => {
     const reps = byHand[h] || [];
@@ -411,6 +418,7 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
       boundedByHand,
       expectedHands: requiredHands,
       missingHands,
+      earlierSessionHands,
       shortfallHands,
       repCountByHand,
       unevenRepCounts,

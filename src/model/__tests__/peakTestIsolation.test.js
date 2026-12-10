@@ -36,15 +36,17 @@ afterEach(()=>jest.useRealTimers());
 test.each(Object.entries(surfaces))('peak-only observations do not change %s',(_,read)=>{
   expect(read([...history,peak])).toEqual(read(history));
 });
-test('warmup accepts explicit manual anchors without admitting interrupted, optional or mixed-domain holds',()=>{
+test('warmup fits typed-in loads as real anchors without admitting interrupted, optional or mixed-domain holds',()=>{
   const manual=history.filter(r=>r.rep_num===1).map(r=>({...r,avg_force_kg:null,peak_force_kg:null,
     manual_load_kg:r.avg_force_kg,load_provenance:'nominal_setting'}));
   const build=h=>generateWarmupProtocol({history:h,wLog:[],bodyWeightKg:70});
-  expect(build(manual)).toMatchObject({ok:true,estimatedGrips:['Crusher']});
-  for (const patch of [{failure_valid:false},{set_num:2},{force_recording:{session_protocol:{id:'mixed_domain'}}}]) {
-    expect(build(manual.map(r=>({...r,...patch}))).ok).toBe(false);
+  expect(build(manual)).toMatchObject({ok:true,estimatedGrips:[]});
+  expect(build(manual.map(r=>({...r,failure_valid:false}))).ok).toBe(false);
+  // Same treatment as measured openers with the same changes.
+  const measured=history.filter(r=>r.rep_num===1);
+  for (const patch of [{set_num:2},{force_recording:{session_protocol:{id:'mixed_domain'}}}]) {
+    expect(build(manual.map(r=>({...r,...patch}))).ok).toBe(build(measured.map(r=>({...r,...patch}))).ok);
   }
-  expect(build([...history,...manual])).toEqual(build(history));
 });
 test('null reference date uses today instead of deleting all eligible history',()=>{
   expect(coachingRecommendationContinuous(history,'Crusher',{today:null}))

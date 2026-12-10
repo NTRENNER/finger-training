@@ -105,3 +105,37 @@ test("beat last time compares only a measured opener from an earlier day, in set
   expect(run(nov16.map(r => ({ ...r, set_num: 2 })), nov4)).toEqual([]);
   expect(run(nov16, nov4.map(r => ({ ...r, end_reason: "interrupted" })))).toEqual([]);
 });
+
+// Typed-in loads are real loads (2026-12-10): an athlete without a Tindeq
+// earns opening-hold awards at the load entered, or the planned load when
+// nothing was typed.
+describe("typed-in loads", () => {
+  const typed = (over = {}) => rep({ grip: "Micro", target_duration: 70, prescribed_load_kg: 12.9, avg_force_kg: null,
+    peak_force_kg: null, manual_load_kg: 12.701, load_provenance: "nominal_setting", end_reason: "muscular_failure",
+    force_recording: { decision: { overridden: false } }, ...over });
+  const before = [typed({ id: "prev", date: "2026-11-10", session_id: "prev", actual_time_s: 70.7 })];
+
+  test("a typed-in opener past the plan and last time earns both awards", () => {
+    const awards = run([typed({ date: "2026-12-07", session_id: "now", actual_time_s: 89.4 })], before);
+    expect(types(awards)).toEqual(expect.arrayContaining(["recommendation:L", "last_time:L"]));
+    expect(awards.find(a => a.type === "recommendation").loadRatio).toBeCloseTo(12.701 / 12.9);
+  });
+
+  test("a planned-load opener counts at the planned load", () => {
+    const awards = run([typed({ date: "2026-12-07", session_id: "now", actual_time_s: 89.4,
+      manual_load_kg: null, load_provenance: "prescription_only" })], before);
+    expect(awards.find(a => a.type === "last_time")).toMatchObject({ forceRatio: 12.9 / 12.701 });
+  });
+
+  test("the curve award reads the stored pre-session curve when no comparison was recorded", () => {
+    const model = { status: "ready", amps: [0, 2.834, 14.639], taus: [10, 30, 480], scale: 0.8 };
+    const check = { kind: "capacity", models: { current: model },
+      comparison: { status: "unavailable", reason: "unmeasured_or_interrupted" } };
+    const opener = typed({ date: "2026-12-07", session_id: "now", actual_time_s: 89.4,
+      force_recording: { decision: { overridden: false }, prediction_check: check } });
+    const [m] = sessionAwardMetrics({ before, reps: [opener], grip: "Micro", targetTime: 70, hands: ["L"] });
+    const expected = 0.8 * (2.834 * Math.exp(-89.4 / 30) + 14.639 * Math.exp(-89.4 / 480));
+    expect(m.curveRatio).toBeCloseTo(12.701 / expected);
+    expect(types(run([opener], before))).toContain("curve:L");
+  });
+});

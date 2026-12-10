@@ -31,8 +31,11 @@ function workOf(row) {
     const impulse = a?.impulse_kg_s ?? f.impulse_kg_s;
     const measured = sane(a?.avg_force_kg) ?? sane(attempt.avgForce);
     // Prior manual attempts may lack saved load: keep that exposure unknown.
-    const manual = i === attempts.length - 1 && !['nominal_setting', 'prescription_only'].includes(row.load_provenance)
-      ? sane(row.manual_load_kg) : null;
+    // A typed-in load counts as held; a rep saved at the planned load with
+    // nothing typed counts at that load (2026-12-10).
+    const manual = i === attempts.length - 1
+      ? sane(row.manual_load_kg) ?? (row.load_provenance === 'prescription_only' ? sane(row.prescribed_load_kg) : null)
+      : null;
     if (Number.isFinite(impulse) && impulse >= 0) out.measuredKgS += impulse;
     else if (measured != null) out.measuredKgS += measured * seconds;
     else if (manual != null) out.estimatedKgS += manual * seconds;

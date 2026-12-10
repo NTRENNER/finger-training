@@ -3,8 +3,7 @@ import { trainingDayContext, ANALYSIS_ORDER_RULE } from './trainingDayContext.js
 // Descriptive analysis only. Never used to prescribe loads. Fit the full
 // available history at each date BEFORE applying the chart's visible window.
 import { prepareEvaluationRows } from './evaluationRows.js';
-import { freshFitReps } from './load.js';
-import { loadProvenance } from './forceRecording.js';
+import { freshFitReps, trendForceKg } from './load.js';
 import { fitEstablishedTrend } from './capacityTrendFit.js';
 import { buildFreshLoadMap, prescription } from './prescription.js';
 import { computeBalancedCurveScore, predForceThreeExp, buildThreeExpPriors, THREE_EXP_TAUS } from './threeExp.js';
@@ -66,8 +65,7 @@ export function buildPerformanceTrends(history, grips, hand = 'pooled', {model =
   const clean = prepareEvaluationRows(history || []).rows;
   const context = trainingDayContext(clean, ANALYSIS_ORDER_RULE);
   const eligibleAt = date => freshFitReps(clean.filter(r=>r.date<=date), { includeLaterSessions: true }).filter(r => grips.includes(r.grip)
-    && ['legacy_measured','measured_force'].includes(loadProvenance(r))
-    && Number.isFinite(r.avg_force_kg) && r.avg_force_kg > 0
+    && trendForceKg(r) != null
     && r.actual_time_s > 0 && r.actual_time_s <= 600);
   const dates = [...new Set(clean.filter(r=>grips.includes(r.grip)).map(r=>r.date))].sort();
   const hands = hand === 'pooled' ? ['L','R'] : [hand];
@@ -140,7 +138,7 @@ export function buildPerformanceTrends(history, grips, hand = 'pooled', {model =
           .map(r=>{
             const expected = expectation(r);
             if (!expected) return null;
-            const deviation = 100*(r.avg_force_kg/expected.expectedForce-1);
+            const deviation = 100*(trendForceKg(r)/expected.expectedForce-1);
             if (!Number.isFinite(deviation)) return null;
             scored += 1;
             if (onEvidence) observations.push({rep:r,...expected,deviation,context:context(r)});

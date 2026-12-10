@@ -609,8 +609,11 @@ export function SessionPlanCard({
         : `ladder: ${repOnes(lb.overshootHands)} ran well past the ${ladder.T}s target, but your curve doesn't support more load yet → same load (${loadStr} ${unit}), same ${ladder.reps} reps${suffix}`;
     }
     if (ladder.decision === "incomplete") {
+      const earlier = lb.earlierSessionHands || [];
+      const absent = lb.missingHands.filter(h => !earlier.includes(h));
       const detail = lb.missingHands.length > 0
-        ? `missing ${lb.missingHands.join("/")}`
+        ? [absent.length ? `missing ${absent.join("/")}` : null,
+          earlier.length ? `${earlier.join("/")} had an earlier session that day` : null].filter(Boolean).join("; ")
         : lb.unevenRepCounts ? "uneven rep counts" : "measurements were not comparable";
       return `ladder: last workout incomplete (${detail}) → repeat ${ladder.reps} reps, no advance (${loadStr} ${unit})${suffix}`;
     }

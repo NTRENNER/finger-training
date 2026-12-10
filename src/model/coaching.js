@@ -58,7 +58,7 @@ import {
   effectiveLoad, freshLoadFor, buildFreshLoadMap,
   prescription, bestAvailablePeakMeasurement,
 } from "./prescription.js";
-import { freshFitReps, isOpenerRep, isSeedArtifactRep } from "./load.js";
+import { freshFitReps, isOpenerRep, isSeedArtifactRep, isMeasuredLoadRep } from "./load.js";
 import { TAIL_B_PRIOR } from "./enduranceTail.js";
 
 // Population mean of COACH_RECOVERY_TAU_DAYS — the normalizer for the
@@ -196,7 +196,9 @@ export const CONFIDENCE_K = 1.5;
 
 // Bump when the recommender's choice can change for the same history.
 // Stored with every session decision (docs/model-roadmap.md).
-export const RECOMMENDER_VERSION = 1;
+// 2 (2026-12-10): typed-in and planned loads count as coverage; a hand with
+// no measured force on the grip skips the cold-start Peak Test.
+export const RECOMMENDER_VERSION = 2;
 
 // RECOVERY-COST WEIGHT (June 2026). The stated training goal is curve
 // lift per unit of CALENDAR time, but the bare score treats a session
@@ -667,8 +669,11 @@ export function coachingRecommendationContinuous(history, grip, opts = {}) {
   // short/long point must not silently stand in for the other.
   const fitHands = Object.keys(handFits);
   const upperEvidence = eligibleHistory.filter(r => r?.grip === grip && r.date <= (today instanceof Date ? ymdLocal(today) : today));
+  // A Peak Test needs a force gauge. A hand trained on this grip only with
+  // typed-in or planned loads skips that stage (2026-12-10).
   const hasUpperAnchor = hand => coldStartUpperAnchorRep(gripHistory, hand) != null
-    || upperEvidence.some(r => r.hand === hand && isValidPeakMeasurement(r));
+    || upperEvidence.some(r => r.hand === hand && isValidPeakMeasurement(r))
+    || !upperEvidence.some(r => r.hand === hand && isMeasuredLoadRep(r));
   const hasLowerAnchor = hand => freshGripReps.some(rep =>
     rep.hand === hand && rep.actual_time_s >= COLD_START_LONG_ANCHOR_MIN_T
   );

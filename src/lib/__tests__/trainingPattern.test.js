@@ -42,11 +42,12 @@ test('partial session IDs do not split one block; ambiguous shared timestamps st
   expect(pattern(rows).totals).toMatchObject({ blocks: 2, unidentifiedReps: 1 });
 });
 
-test('nominal settings and incomplete sensor activity are not presented as complete measured exposure', () => {
+test('typed-in and planned loads count at their load; incomplete sensor activity stays uncertain', () => {
   const result = pattern([rep('nominal', start, { avg_force_kg: null, manual_load_kg: 90, load_provenance: 'nominal_setting' }),
+    rep('planned', start, { avg_force_kg: null, prescribed_load_kg: 50, load_provenance: 'prescription_only' }),
     rep('partial', start, { force_recording: { version: 2, signal_quality: 'incomplete',
       activity: { duration_s: 30, impulse_kg_s: 300 } } })]);
-  expect(result.totals).toMatchObject({ measuredKgS: 300, estimatedKgS: 0, unknownLoadSeconds: 30, uncertain: true });
+  expect(result.totals).toMatchObject({ measuredKgS: 300, estimatedKgS: 2700 + 1500, unknownLoadSeconds: 0, uncertain: true });
 });
 
 test('deduplicates IDs, counts short/disputed effort as work, excludes warmups, assessments, seeds and dates outside the window', () => {

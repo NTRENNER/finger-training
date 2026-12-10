@@ -47,12 +47,17 @@ describe.each(RECOVERY_ROW_SHAPES)('%s prescription path',shape=>{
 
  });
 });
-test('manual prescription preserves its source and excludes measured recovery', () => {
+// Typed-in loads are real loads (2026-12-10): they anchor the curve. The
+// recovery model still requires measured force.
+test('typed-in loads anchor the prescription and stay out of measured recovery', () => {
  const rows = recoveryRows('manual').map(r => ({ ...r, actual_time_s:160, target_duration:160, manual_load_kg:12, avg_force_kg:null, peak_force_kg:null }));
  const p = prescription(rows,'L','Crusher',160,{referenceDate:'2026-08-21'});
- expect(p).toMatchObject({source:'manual-load-estimate',evidenceWeight:0.5});
+ expect(p.source).not.toBe('manual-load-estimate');
+ expect(p.value).toBeCloseTo(12, 0);
  expect(recoveryEvidence(rows).eligible).toBe(false);
- expect(coachingRecommendationContinuous(rows,'Crusher',{today:'2026-08-21'})).toMatchObject({loadKg:12,source:'manual-load-estimate',T:160});
+ // The engine plans from the curve; with no force gauge in the history, the
+ // cold start skips the Peak Test.
+ expect(coachingRecommendationContinuous(rows,'Crusher',{today:'2026-08-21'})).toMatchObject({coldStartStage:'middle'});
 });
 const sequence=()=>recoveryRows('measured');
 test('an interrupted but completely recorded pull still contributes to fatigue',()=>{

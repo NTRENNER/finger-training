@@ -47,7 +47,6 @@ test.each([0, 1, 3])("longer holds on rep index %s are progress at a fixed load"
 test.each([
   { failure_valid: false },
   { force_recording: { capacity_eligible: false } },
-  { load_provenance: "nominal_setting", avg_force_kg: null, manual_load_kg: 20 },
   { end_reason: "equipment_interruption", failure_valid: false },
 ])("invalid history cannot establish a plateau: %j", changes => {
   expect(recommend(reps(), plateauHistory.map(r => ({ ...r, ...changes })))).toBeNull();

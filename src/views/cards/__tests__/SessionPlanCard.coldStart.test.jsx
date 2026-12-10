@@ -136,16 +136,20 @@ test("clicking the starred zone tile selects its displayed reference time", asyn
 });
 
 
-test('three manual sessions show an estimated 12kg plan rather than an empty state', async()=>{
+// Typed-in loads are real loads (2026-12-10): they fit the curve, and with no
+// force gauge in the history the cold start skips the Peak Test.
+test('three typed-in sessions fit the curve and skip the Peak Test', async()=>{
  const history=['2026-08-01','2026-08-03','2026-08-05'].flatMap(date=>['L','R'].map(hand=>({
   id:date+hand,session_id:date,date,grip:'Prime',hand,set_num:1,rep_num:1,
   target_duration:160,actual_time_s:160,manual_load_kg:12,avg_force_kg:null,
   load_provenance:'nominal_setting',failure_valid:true,rest_s:20,
  })));
  const { onApplyPlan }=renderCard(history);
- expect(screen.getByText(/Estimated from your recorded manual load/)).toBeInTheDocument();
+ expect(screen.queryByText(/Estimated from your recorded manual load/)).not.toBeInTheDocument();
  expect(screen.queryByText(/Need at least 2 reps/)).not.toBeInTheDocument();
+ expect(screen.queryByText(/Peak Test/)).not.toBeInTheDocument();
+ expect(screen.getByText(/now fill the middle of the curve/)).toBeInTheDocument();
  await waitFor(()=>expect(onApplyPlan).toHaveBeenCalled());
- expect(onApplyPlan.mock.calls.at(-1)[0]).toMatchObject({targetTime:160});
- expect(document.body).toHaveTextContent('12');
+ expect(onApplyPlan.mock.calls.at(-1)[0].targetTime).toBeGreaterThan(0);
+ expect(document.body).toHaveTextContent('L12.0R12.0');
 });

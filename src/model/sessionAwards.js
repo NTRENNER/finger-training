@@ -25,6 +25,8 @@ import { calcLevel } from "./levels.js";
 import { buildPhysModel, findPrevSessionReps } from "./repCurveData.js";
 import { buildRecoveryBundle } from "./recoveryDynamics.js";
 import { isCapacityEvidenceRep, loadProvenance } from "./forceRecording.js";
+import { effectiveLoad } from "./load.js";
+import { predForceThreeExp } from "./threeExp.js";
 
 export const AWARD_THRESHOLDS = {
   // Opening-hold force ÷ force the pre-session curve gives at that duration.
@@ -46,20 +48,39 @@ export const AWARD_ORDER = ["heaviest", "curve", "recommendation", "last_time", 
 
 const positive = n => Number.isFinite(n) && n > 0;
 const isSetOne = r => (r.set_num ?? 1) === 1;
-const measuredForce = r => ["measured_force", "legacy_measured"].includes(loadProvenance(r));
+// Typed-in loads count as the load held, and a rep saved at the planned load
+// with nothing typed counts at that load (2026-12-10).
+const TYPED_IN = ["nominal_setting", "prescription_only"];
+const isTypedIn = r => TYPED_IN.includes(loadProvenance(r));
+function heldForce(r, provenances) {
+  if (!provenances.includes(loadProvenance(r))) return null;
+  const kg = isTypedIn(r) ? effectiveLoad(r) : r.avg_force_kg;
+  return positive(kg) ? kg : null;
+}
 
 // The previous day's opening hold for this grip, hand and zone (set one),
 // using the same comparable-hold rules as the rest-screen chart.
 function previousOpener(before, opener, grip, hand, targetTime) {
   const reps = findPrevSessionReps(before, { grip, hand, beforeDate: opener.date, targetDuration: targetTime });
   const prev = reps?.find(r => r.hand === hand && Number(r.rep_num ?? 1) === 1);
-  return prev && measuredForce(prev) && positive(prev.avg_force_kg) && positive(prev.actual_time_s) ? prev : null;
+  return prev && heldForce(prev, ["measured_force", "legacy_measured", ...TYPED_IN]) != null
+    && positive(prev.actual_time_s) ? prev : null;
 }
 
 function openerFor(reps, hand) {
   const rep = reps.find(r => r.hand === hand && isSetOne(r) && Number(r.rep_num ?? 1) === 1);
-  return rep && isCapacityEvidenceRep(rep) && loadProvenance(rep) === "measured_force"
-    && positive(rep.avg_force_kg) && positive(rep.actual_time_s) ? rep : null;
+  return rep && isCapacityEvidenceRep(rep) && heldForce(rep, ["measured_force", ...TYPED_IN]) != null
+    && positive(rep.actual_time_s) ? rep : null;
+}
+
+// Prediction tracking records no comparison for a typed-in load, so read the
+// same frozen pre-session curve it stored and compare at the observed time.
+function typedInCurveRatio(opener, check) {
+  const model = check?.models?.current;
+  if (!isTypedIn(opener) || check?.comparison?.reason !== "unmeasured_or_interrupted"
+    || model?.status !== "ready" || !Array.isArray(model.amps)) return null;
+  const expected = predForceThreeExp(model.amps, opener.actual_time_s, model.taus) * (model.scale ?? 1);
+  return positive(expected) ? heldForce(opener, TYPED_IN) / expected : null;
 }
 
 // Raw numbers behind each award, one entry per hand. Kept separate from the
@@ -75,20 +96,22 @@ export function sessionAwardMetrics({ before = [], reps = [], grip, targetTime, 
     const check = opener?.force_recording?.prediction_check;
     const curveRatio = check?.kind === "capacity" && check.comparison?.status === "recorded"
       && positive(check.comparison.current) && positive(check.comparison.actual)
-      ? check.comparison.actual / check.comparison.current : null;
+      ? check.comparison.actual / check.comparison.current
+      : opener && check?.kind === "capacity" ? typedInCurveRatio(opener, check) : null;
 
     const followedPlan = opener && opener.force_recording?.decision?.overridden !== true
-      && !positive(opener.manual_load_kg) && positive(opener.prescribed_load_kg)
+      && (!positive(opener.manual_load_kg) || isTypedIn(opener)) && positive(opener.prescribed_load_kg)
       && positive(opener.target_duration)
       && (opener.session_adjustment?.load_choice ?? "keep") === "keep";
     const recommendation = followedPlan ? {
-      loadRatio: opener.avg_force_kg / opener.prescribed_load_kg,
+      loadRatio: heldForce(opener, ["measured_force", ...TYPED_IN]) / opener.prescribed_load_kg,
       timeRatio: opener.actual_time_s / opener.target_duration,
     } : null;
 
     const prev = opener ? previousOpener(before, opener, grip, hand, targetTime) : null;
     const lastTime = prev ? {
-      forceRatio: opener.avg_force_kg / prev.avg_force_kg,
+      forceRatio: heldForce(opener, ["measured_force", ...TYPED_IN])
+        / heldForce(prev, ["measured_force", "legacy_measured", ...TYPED_IN]),
       timeRatio: opener.actual_time_s / prev.actual_time_s,
       previousDate: prev.date,
     } : null;

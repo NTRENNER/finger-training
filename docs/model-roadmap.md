@@ -88,6 +88,45 @@ to retune them continually.
     dropped. Since 2026-09-10, 12 of 446 later reps (2.7%) beat the curve by
     more than 5%. All of them lasted 22 s or less, and the within-set ones
     did so only when rep 1 beat it by more.
+- **Session order: same grip only.** Since 2026-12-10, Analysis treats an
+  opener as "after training" only when the same grip was trained earlier
+  that day (`ANALYSIS_ORDER_RULE` in `src/model/trainingDayContext.js`).
+  Different grips load mostly different muscles, so a Crusher or Prime
+  opener after Micro counts as first on its grip.
+  - Evidence: at the same hold length, Crusher openers after Micro matched
+    Crusher openers done first (under 30 s: +7.6% vs +7.8% against the
+    curve), and Micro after Crusher matched Micro done first (30–90 s:
+    +9.9% vs +9.5%). The samples are small.
+  - **After the pilot: the plateau check** (`src/model/plateau.js`) moves to
+    the same rule. Today it drops any opener done after other finger
+    training, so most Crusher and all Prime openers are left out of its
+    stall comparison. Before shipping, replay the plateau check on the
+    history under both rules and report which flags change.
+  - Live Chaos load predictions and prediction tracking use the same
+    any-grip rule. They are frozen with the pilot; decide them separately.
+- **Typed-in and planned loads are real loads** (decided 2026-12-10, during
+  the freeze). Users are trusted to enter loads accurately. A typed-in load
+  (`nominal_setting`) counts exactly like a measured one, and a rep saved at
+  the planned load with nothing typed (`prescription_only`) counts at that
+  load, with no down-weighting. Curve, coverage, ladder, warm-up, Analysis
+  trends and session awards use them. Older rows with neither a provenance
+  nor measured force stay out of Analysis trends, as before.
+  - Why: an athlete without a Tindeq was stuck at one load and rep count for
+    five sessions. The ladder judged every session incomplete, because only
+    measured loads passed its evidence check, and the curve never learned
+    from them.
+  - A hand with no measured force on a grip skips the cold-start Peak Test,
+    which needs a gauge.
+  - Freeze check: the owner's history through 2026-12-02 gives identical
+    engine, ladder and pilot recommendations every day from 2026-11-01, an
+    identical pilot report (its yardstick label now reads curve model v2),
+    and identical Analysis trends and session awards. The owner has no
+    typed-in loads, and the one planned-load rep on record (2026-12-06) was
+    an invalid failure.
+  - Versions: curve, recommender and progression all moved to 2.
+  - Still measured-only, by choice: the demonstrated-capacity floor, the
+    recovery model, the volume and capacity experiments, and the research
+    evaluators. They run in the background or only in research.
 - **Outcome windows** after a session or block:
   - acute, days 2–7: fatigue, not adaptation; recorded but not learned from;
   - adaptation, days 8–21: fresh openers scored against the curve frozen

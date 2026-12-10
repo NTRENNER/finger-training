@@ -7,6 +7,7 @@ import { fitEstablishedTrend, TREND_EXPERIMENT } from './capacityTrendFit.js';
 import { fitContextualTrend } from './contextualTrendFit.js';
 import { trainingDayContext, ANALYSIS_ORDER_RULE } from './trainingDayContext.js';
 import { loadProvenance } from './forceRecording.js';
+import { trendForceKg } from './load.js';
 import { computeBalancedCurveScore, predForceThreeExp } from './threeExp.js';
 import { ZONE_KEYS, ZONE_REF_T, zoneOf } from './zones.js';
 
@@ -219,7 +220,7 @@ function observationFor({ rep, expectedForce, deviation, context, expectationSou
     grip: rep.grip,
     hand: rep.hand,
     duration: rep.actual_time_s,
-    force: rep.avg_force_kg,
+    force: trendForceKg(rep),
     expectedForce,
     deviation,
     expectationSource,

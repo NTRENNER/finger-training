@@ -84,11 +84,15 @@ export function loadProvenance(rep) {
   return "legacy_estimate";
 }
 
+// A typed-in load (nominal_setting) counts as the load held, and a rep saved
+// at the planned load with nothing typed (prescription_only) counts at that
+// load: users are trusted to enter their loads accurately (Nathan, 2026-12-10).
+// The demonstrated-capacity floor still requires measured force
+// (isMeasuredLoadRep in load.js).
 export function isCapacityEvidenceRep(rep) {
   if (!isValidFailureRep(rep)) return false;
   if (isMixedDomainRep(rep) && mixedDomainMetadata(rep).role !== 'opening_hold') return false;
-  if (rep.force_recording?.capacity_eligible === false) return false;
-  return !["nominal_setting", "prescription_only"].includes(loadProvenance(rep));
+  return rep.force_recording?.capacity_eligible !== false;
 }
 
 export function evidenceLabel(rep) {
@@ -99,7 +103,6 @@ export function evidenceLabel(rep) {
   if (!isValidFailureRep(rep)) return "Interrupted — activity only";
   if (isMixedDomainRep(rep) && mixedDomainMetadata(rep).role === 'fatigued_hold') return "Beta · fatigued rep — recorded separately from fresh capacity";
   if (rep.force_recording?.capacity_eligible === false) return "Incomplete failure evidence — activity only";
-  if (!isCapacityEvidenceRep(rep)) return "Load is an estimate — activity only";
   if (!rep.load_provenance) return "Legacy evidence — measurement uncertainty";
   return isMixedDomainRep(rep) ? "Beta · opening rep — valid failure evidence" : "Valid failure evidence";
 }

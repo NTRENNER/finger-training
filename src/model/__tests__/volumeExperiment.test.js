@@ -99,7 +99,7 @@ test('first-session order is established before removing interrupted efforts and
   expect(baseline(create([badFirst, later, optional, afterOptional])).points).toEqual([]);
 });
 
-test('excludes peaks, later reps, seed artifacts and nominal/prescribed force without losing Chaos openers', () => {
+test('excludes peaks, later reps, seed artifacts and prescribed-only force without losing Chaos openers', () => {
   const chaos = row('2026-09-20');
   chaos.force_recording.session_protocol = { id: 'whole_curve_beta', role: 'opening_hold', position: 1 };
   const fatigued = row('2026-09-21');
@@ -107,10 +107,11 @@ test('excludes peaks, later reps, seed artifacts and nominal/prescribed force wi
   const bad = [row('2026-09-22', { target_duration: 3, actual_time_s: 3 }),
     row('2026-09-23', { rep_num: 2 }), row('2026-09-24', { set_num: 2 }),
     row('2026-09-25', { avg_force_kg: 12, peak_force_kg: 12, force_recording: null }),
-    row('2026-09-26', { avg_force_kg: null, prescribed_load_kg: 10, weight_kg: 10 }),
-    row('2026-09-27', { load_provenance: 'nominal_setting' })];
+    row('2026-09-26', { avg_force_kg: null, prescribed_load_kg: 10, weight_kg: 10 })];
   expect(baseline(create([chaos, fatigued, ...bad])).points).toHaveLength(1);
   expect(baseline(create([chaos, fatigued, ...bad])).points[0].protocol).toBe('whole_curve_beta');
+  // A typed-in load is a real load (2026-12-10).
+  expect(baseline(create([chaos, row('2026-09-27', { load_provenance: 'nominal_setting' })])).points).toHaveLength(2);
 });
 
 test('known external load can form its own baseline, never paired with measured spring force', () => {

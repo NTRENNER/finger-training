@@ -43,7 +43,7 @@ const r3 = v => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null;
 
 const isTrainingHold = r => r && !isPeakMeasurement(r) && !isPotentiationMeasurement(r)
   && r.force_recording?.session_protocol?.id !== 'peak_test';
-const usableOpener = r => r.actual_time_s > 0 && effectiveLoad(r) > 0 && r.load_provenance !== 'nominal_setting';
+const usableOpener = r => r.actual_time_s > 0 && effectiveLoad(r) > 0;
 
 // The windows compared: two coverage-rotation windows of about four weeks
 // before the pilot, then the pilot's blocks.

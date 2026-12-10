@@ -543,16 +543,24 @@ describe('valid opener recalibration survives later recording problems', () => {
       basis:{incomplete:true,shortfallHands:['L','R']}});
     expect(resolveDensityLadderLoads(ladder,{L:6.7,R:7.2})).toEqual({L:6.7,R:7.2});
   });
-  test.each(['invalid','missing','duplicate','nominal'])('%s opener cannot recalibrate its hand', kind => {
+  test.each(['invalid','missing','duplicate'])('%s opener cannot recalibrate its hand', kind => {
     let history=make();
     const first=history.find(r=>r.hand==='L'&&r.rep_num===1);
     if(kind==='invalid') first.failure_valid=false;
     if(kind==='missing') history=history.filter(r=>r!==first);
     if(kind==='duplicate') history.push({...first,id:'duplicate'});
-    if(kind==='nominal') first.load_provenance='nominal_setting';
     const ladder=computeDensityLadder(history,'Crusher','strength_endurance');
     expect(ladder.basis.shortfallHands).toEqual(['R']);
     expect(ladder.loadByHand.L).toBeGreaterThan(0);
+    expect(ladder.reps).toBe(5);
+  });
+  // A typed-in load is a real load (2026-12-10).
+  test('a typed-in opener recalibrates its hand like a measured one', () => {
+    const history=make();
+    const first=history.find(r=>r.hand==='L'&&r.rep_num===1);
+    Object.assign(first,{load_provenance:'nominal_setting',avg_force_kg:null,manual_load_kg:7.8});
+    const ladder=computeDensityLadder(history,'Crusher','strength_endurance');
+    expect(ladder.basis.shortfallHands).toEqual(['L','R']);
     expect(ladder.reps).toBe(5);
   });
 });

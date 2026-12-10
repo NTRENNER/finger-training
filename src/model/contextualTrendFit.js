@@ -1,7 +1,7 @@
 // Descriptive/research candidate. The live prescription and frozen forecast
 // versions continue to use their original models.
 import {prepareEvaluationRows} from './evaluationRows.js';
-import {freshFitReps, sane} from './load.js';
+import {freshFitReps, trendForceKg} from './load.js';
 import {loadProvenance} from './forceRecording.js';
 import {fitThreeExpAmps,predForceThreeExp} from './threeExp.js';
 import {TREND_EXPERIMENT} from './capacityTrendFit.js';
@@ -23,7 +23,7 @@ export function contextualTrendPoints(rows,context) {
     // A day containing only later-grip work stays below a full fresh day.
     const total=early.length && late.length?1+low:1;
     const recency=2**(-(latest-Date.parse(date))/86400000/TREND_EXPERIMENT.longHalfLifeDays);
-    return rs.map(r=>({T:r.actual_time_s,F:r.avg_force_kg,
+    return rs.map(r=>({T:r.actual_time_s,F:trendForceKg(r),
       w:recency*(loadProvenance(r)==='legacy_measured'?TREND_EXPERIMENT.legacyWeight:1)
         *(context(r).status==='after_training'?low/late.length:1/early.length)/total}));
   });
@@ -44,9 +44,8 @@ function robustFit(points,options={},robust=true) {
 export function fitContextualTrend(history,hand,grip,referenceDate,{prepared=false,robust=true,sameGripOnly=false}={}) {
   const clean=(prepared?history:prepareEvaluationRows(history).rows).filter(r=>r.date<referenceDate);
   const context=trainingDayContext(clean,{sameGripOnly}); // all grips, before filtering capacity evidence
-  const all=freshFitReps(clean, { includeLaterSessions: true }).filter(r=>r.grip===grip && sane(r.avg_force_kg)!=null
-    && r.actual_time_s>0 && r.actual_time_s<=600
-    && ['legacy_measured','measured_force'].includes(loadProvenance(r)));
+  const all=freshFitReps(clean, { includeLaterSessions: true }).filter(r=>r.grip===grip && trendForceKg(r)!=null
+    && r.actual_time_s>0 && r.actual_time_s<=600);
   const own=all.filter(r=>r.hand===hand),days=new Set(own.map(r=>r.date)).size;
   if(days<TREND_EXPERIMENT.minPriorDays)return null;
   const points=contextualTrendPoints(own,context),pooled=contextualTrendPoints(all,context);

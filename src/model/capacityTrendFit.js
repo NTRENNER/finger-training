@@ -1,5 +1,5 @@
 // Shared experimental fit; used by evaluation, frozen shadow forecasts and descriptive analysis charts.
-import { freshFitReps, sane } from './load.js';
+import { freshFitReps, trendForceKg } from './load.js';
 import { loadProvenance } from './forceRecording.js';
 import { fitThreeExpAmps } from './threeExp.js';
 import { prepareEvaluationRows } from './evaluationRows.js';
@@ -16,8 +16,7 @@ const grouped = (rows, key) => {
   }
   return out;
 };
-const measured = r => sane(r.avg_force_kg) != null && r.actual_time_s > 0 && r.actual_time_s <= 600
-  && ['legacy_measured', 'measured_force'].includes(loadProvenance(r));
+const measured = r => trendForceKg(r) != null && r.actual_time_s > 0 && r.actual_time_s <= 600;
 const weightQuality = r => loadProvenance(r) === 'legacy_measured' ? TREND_EXPERIMENT.legacyWeight : 1;
 
 // One day's repetitions cannot manufacture extra confidence. Within each day,
@@ -28,7 +27,7 @@ export function trendPoints(rows, halfLifeDays, quality = true) {
   const latest = Date.parse(days.at(-1)[0]);
   return days.flatMap(([date, rs]) => {
     const recency = 2 ** (-(latest - Date.parse(date)) / 86400000 / halfLifeDays);
-    return rs.map(r => ({ T: r.actual_time_s, F: r.avg_force_kg,
+    return rs.map(r => ({ T: r.actual_time_s, F: trendForceKg(r),
       w: recency * (quality ? weightQuality(r) : 1) / rs.length }));
   });
 }

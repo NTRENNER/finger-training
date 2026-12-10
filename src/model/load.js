@@ -26,7 +26,7 @@
 // from garbage. Was 500 until June 2026, which let a 284 kg glitch
 // slip through; the strongest real pull on record is ~77 kg.
 import { firstTrainingSessionRows, isSeedArtifactRep } from "./firstSessionEvidence.js";
-import { isCapacityEvidenceRep, comparableCapacityHistory } from "./forceRecording.js";
+import { isCapacityEvidenceRep, comparableCapacityHistory, loadProvenance } from "./forceRecording.js";
 
 export const SANE_MAX_KG = 200;
 
@@ -190,4 +190,16 @@ export { isSeedArtifactRep } from "./firstSessionEvidence.js";
 // the genuine measured capacity was ~6-7 kg.
 export function isMeasuredLoadRep(r) {
   return sane(r?.avg_force_kg) != null;
+}
+
+// Held force for Analysis trends: the Tindeq average when measured, the
+// entered load when typed in, the planned load when saved with nothing typed
+// (2026-12-10). Legacy rows without measured force stay out, as before.
+const TREND_MEASURED = ['legacy_measured', 'measured_force'];
+const TREND_TYPED_IN = ['nominal_setting', 'prescription_only'];
+export function trendForceKg(r) {
+  const provenance = loadProvenance(r);
+  if (TREND_MEASURED.includes(provenance)) return sane(r.avg_force_kg);
+  if (TREND_TYPED_IN.includes(provenance)) return sane(r.manual_load_kg) ?? sane(r.prescribed_load_kg);
+  return null;
 }
