@@ -33,7 +33,30 @@ The stability command uses the last available history strictly before its date a
 
 ## Advance forecasts
 
-This version scores history only. A forward-looking test needs both curves recorded before each workout and scored afterwards against untouched outcomes. A manual daily lock tool was drafted alongside this study and left out: it needed an export and a lock before every training day, and any later app commit or History edit voided earlier locks.
+The replay scores history only. A forward-looking test needs curves recorded before each workout and scored afterwards against untouched outcomes. The app already records them for its own curve and one challenger (see Stored forecasts), so a candidate is confirmed forward by putting it in the challenger slot. A manual daily lock tool was drafted alongside this study and left out: it needed an export and a lock before every training day, and any later app commit or History edit voided earlier locks.
+
+## Stored forecasts
+
+The app already records advance forecasts. At session start it freezes its own curve and a challenger curve (`established-recent-v2`, see adaptive-capacity-experiment.md) into the opener's `force_recording.prediction_check`, using only earlier days. After the hold it reads both at the duration actually held. The forecasts command scores those records:
+
+```sh
+node --no-warnings scripts/shadow/cli.mjs forecasts scripts/data/pool.json
+```
+
+It takes a labelled export with the full `force_recording` on each opener. The app's own rules decide what counts, including the check that nothing about the hold was edited afterwards. Accounts stay separate and each athlete-day gets one vote. Later-rep recovery forecasts are a separate experiment and are ignored here. The app scores its curve only from five earlier days on that grip and hand, so new athletes' first days are counted as not ready, not scored. Forecasts record the build, not the curve version, so the command reads the version from git and reports unversioned or unknown builds as such.
+
+### First run, December 12, 2026
+
+Of 222 opener forecasts from six accounts, September 26 to December 11, 154 were scored: three athletes over 41 athlete-days. 42 were unscored because the app's curve wasn't ready yet, 14 holds were unmeasured or interrupted, seven came from an older experiment version and five were edited after the hold.
+
+| Measure | App curve | Challenger | Its established curve alone |
+|---|---:|---:|---:|
+| Mean absolute percentage force error | 15.89% | 11.99% | 12.15% |
+| 90th percentile | 34.58% | 24.80% | 25.47% |
+| Share over 20% | 33.3% | 19.1% | 19.1% |
+| Mean absolute time error at the planned load, 107 holds | 37.3 s | 28.3 s | |
+
+Checked separately: the challenger was better for each athlete (1.4 to 5.1 percentage points), in both halves of the period (5.6 and 2.7 points) and with any one athlete omitted (2.3 to 5.1 points). Almost all of the gain comes from its established curve, a recency-weighted fit of all fresh openers, not from the recent-performance adjustment. The app curve rescales to the most recent opener instead. The app curve in these records is not v4: 36 forecasts came from unversioned builds before November 1 (23.0% error), 112 from v1 (13.1%) and six from v3. v4 forecasts start December 12. This is a lead for the post-pilot review, not a decision: replay the challenger against v4 on history, and keep collecting forecasts against v4.
 
 ## First historical run, December 12, 2026
 

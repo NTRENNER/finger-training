@@ -3,11 +3,11 @@ import { SETTINGS, VERSION } from './study.mjs';
 import { ZONE_KEYS } from '../../src/model/zones.js';
 
 const group = (rows,f) => [...Map.groupBy(rows,f).values()];
-const athleteDays = rows => group(rows, r => JSON.stringify([r.athlete,r.date]));
-const athletes = rows => new Set(rows.map(r => r.athlete)).size;
-const round = n => Number.isFinite(n) ? Number(n.toFixed(3)) : null;
+export const athleteDays = rows => group(rows, r => JSON.stringify([r.athlete,r.date]));
+export const athletes = rows => new Set(rows.map(r => r.athlete)).size;
+export const round = n => Number.isFinite(n) ? Number(n.toFixed(3)) : null;
 const mean = xs => xs.length ? xs.reduce((s,x) => s+x,0)/xs.length : null;
-const dayMean = (days,f) => mean(days.map(day => mean(day.map(f))));
+export const dayMean = (days,f) => mean(days.map(day => mean(day.map(f))));
 const error = (r,arm) => 100 * Math.abs(r.force[arm])/r.force.measured;
 const miss = r => error(r,'v4') > SETTINGS.missPct;
 const counts = (rows,f) => {
@@ -25,7 +25,7 @@ function percentile90(days, f) {
   return null;
 }
 
-export function forceStats(rows) {
+export function forceStats(rows, arms = ['v4','control']) {
   const days = athleteDays(rows);
   const arm = k => ({
     mapePct: round(dayMean(days,r => error(r,k))),
@@ -34,7 +34,7 @@ export function forceStats(rows) {
     biasKg: round(dayMean(days,r => r.force[k])),
     missesOver20Pct: round(dayMean(days,r => error(r,k) > SETTINGS.missPct ? 100 : 0)),
   });
-  return { holds: rows.length, days: days.length, athletes: athletes(rows), v4: arm('v4'), control: arm('control') };
+  return { holds: rows.length, days: days.length, athletes: athletes(rows), ...Object.fromEntries(arms.map(k => [k, arm(k)])) };
 }
 
 function byLabels(rows,labels,field) {

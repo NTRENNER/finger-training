@@ -5,17 +5,23 @@ import { pathToFileURL } from 'node:url';
 import { observe, partition } from './study.mjs';
 import { stability } from './stability.mjs';
 import { report } from './report.mjs';
+import { scoreForecasts } from './forecasts.mjs';
 
-const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] | stability EXPORT YYYY-MM-DD';
+const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] | stability EXPORT YYYY-MM-DD | forecasts EXPORT [--single-athlete]';
 
 function main([action, file, ...args]) {
-  if (!file || !['replay','stability'].includes(action)) throw Error(usage);
+  if (!file || !['replay','stability','forecasts'].includes(action)) throw Error(usage);
   const input = JSON.parse(readFileSync(file,'utf8'));
   const rows = Array.isArray(input) ? input : input?.reps;
   if (!Array.isArray(rows) || !rows.length) throw Error(usage);
   if (action === 'replay') {
     if (!args.length && rows.every(r => r?.user_id != null)) return report(observe(rows));
     if (args.length === 1 && args[0] === '--single-athlete' && partition(rows).length === 1) return report(observe(rows));
+    throw Error(usage);
+  }
+  if (action === 'forecasts') {
+    if (!args.length && rows.every(r => r?.user_id != null)) return scoreForecasts(rows);
+    if (args.length === 1 && args[0] === '--single-athlete' && partition(rows).length === 1) return scoreForecasts(rows);
     throw Error(usage);
   }
   if (action === 'stability' && args.length === 1 && rows.every(r => r?.user_id != null)) {
