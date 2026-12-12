@@ -9,16 +9,24 @@ test("manual potentiation groups each hand and completes four unsaved pulls", ()
   const onClose = jest.fn();
   const onPullStart = jest.fn();
   const tindeq = { endRepAndRequireRelease: jest.fn() };
-  render(<PotentiationPullView grip="Micro" targetLoadKg={10} repsPerHand={2} restSec={10}
+  render(<PotentiationPullView grip="Micro" targetLoadKg={10} repsPerHand={2}
     history={[]} tindeq={tindeq} unit="kg" manualMode swapRequired
     onPullStart={onPullStart} onClose={onClose} completionLabel="Finish warm-up" />);
 
   expect(screen.getByText("Pull 1 of 4 · 2 per hand")).toBeInTheDocument();
   expect(screen.getByText(/Swap the Tindeq to the/)).toBeInTheDocument();
-  for (let pull = 1; pull <= 4; pull += 1) {
+  const pull = () => {
     fireEvent.click(screen.getByRole("button", { name: "Start pull" }));
     fireEvent.click(screen.getByRole("button", { name: "Pull complete" }));
-    if (pull === 1 || pull === 3) fireEvent.click(screen.getByRole("button", { name: "Skip rest" }));
+  };
+  for (let hand = 0; hand < 2; hand += 1) {
+    pull();
+    // A same-hand repeat rests 3 s, with nothing to skip.
+    expect(screen.getByRole("timer", { name: "Potentiation rest" })).toHaveTextContent("3s");
+    expect(screen.queryByRole("button", { name: "Skip rest" })).not.toBeInTheDocument();
+    act(() => jest.advanceTimersByTime(3000));
+    expect(screen.queryByRole("timer", { name: "Potentiation rest" })).not.toBeInTheDocument();
+    pull();
   }
   expect(onPullStart).toHaveBeenCalledTimes(4);
   expect(screen.getByText("Potentiation Pulls complete")).toBeInTheDocument();

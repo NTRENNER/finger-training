@@ -389,7 +389,9 @@ export function generateWarmupProtocol({ history, bodyWeightKg, mode = "boulder"
       targetLoadKg: Math.max(1, mvc * fraction),
       targetFraction: fraction,
       repsPerHand: 2,
-      restBetweenSec: 10,
+      // Ready again within about 3 s; the 10 s rest was skipped every time
+      // (Nathan, 2026-12-12).
+      restBetweenSec: 3,
       intensityLabel: `Finish one hand, then switch · ${Math.round(fraction * 100)}% peak · release immediately`,
       restAfterSec: 0,
     });

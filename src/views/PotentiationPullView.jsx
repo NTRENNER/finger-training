@@ -16,7 +16,7 @@ export function PotentiationPullView({
   grip,
   targetLoadKg,
   repsPerHand = 2,
-  restSec = 10,
+  restSec = 3,
   history = [],
   tindeq,
   unit = "lbs",
@@ -145,7 +145,6 @@ export function PotentiationPullView({
     transition({ ...live.current, phase: "ready" });
     setRetry(value => value + 1);
   };
-  const skipRest = () => transition({ ...live.current, phase: "ready", elapsed: 0 });
   const leave = () => {
     tindeq?.endRepAndRequireRelease?.();
     onClose?.();
@@ -170,7 +169,6 @@ export function PotentiationPullView({
         <div style={{ fontSize: 16 }}>Release and recover</div>
         <div role="timer" aria-label="Potentiation rest" style={{ fontSize: 80, fontWeight: 900, color: C.blue }}>{state.elapsed}s</div>
         <p>Next: {activeHand === "L" ? "Left" : "Right"} hand</p>
-        <Btn small color={C.border} onClick={skipRest}>Skip rest</Btn>
       </> : <>
         {swapRequired && state.index === 0 && state.phase === "ready" && <div role="status" style={{
           background: C.bg, border: `1px solid ${C.purple}`, borderRadius: 10,
