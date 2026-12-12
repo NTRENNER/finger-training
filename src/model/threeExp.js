@@ -41,6 +41,7 @@
 import { PHYS_MODEL_DEFAULT } from "./fatigue.js";
 import { ZONE_REF_T } from "./zones.js";
 import { effectiveLoad, freshFitReps } from "./load.js";
+import { TAIL_B_PRIOR } from "./enduranceTail.js";
 
 export const THREE_EXP_LAMBDA_DEFAULT = 100;
 
@@ -60,7 +61,9 @@ export const THREE_EXP_SLOW_TAU_S = 480;
 // Bump when the curve fit's behavior changes (time constants, priors,
 // shrinkage). Stored with every session decision (docs/model-roadmap.md).
 // 2 (2026-12-10): typed-in and planned loads are fit like measured ones.
-export const CURVE_MODEL_VERSION = 2;
+// 3 (2026-12-11): a grip whose holds span less than SHAPE_MIN_SPAN takes
+//    the population curve shape instead of a free fit (buildThreeExpPriors).
+export const CURVE_MODEL_VERSION = 3;
 export const THREE_EXP_TAUS = [
   PHYS_MODEL_DEFAULT.tauD.fast,    // 10s
   PHYS_MODEL_DEFAULT.tauD.medium,  // 30s
@@ -343,6 +346,36 @@ export const ENDURANCE_CEILING_T = 240;
 // heavily-shrunk baseline window then gets dragged UP toward your
 // current strength, erasing real improvement. Current/"now" fits pass
 // no cutoff (they legitimately see everything).
+// ── Population curve shape for sparse grips (2026-12-11) ──
+// The grip prior is a free three-component fit (lambda 0). When a grip's holds
+// all sit near one duration, that fit can't tell the components apart: two
+// holds at ~160 s fit a fast-only and a slow-only curve equally well, and a
+// tie-break picked one. 160.0 vs 160.1 s moved the 70 s load ~180 kg ↔ 11 kg
+// (audit 2026-12-11). Below SHAPE_MIN_SPAN (longest / shortest hold) the prior
+// is instead the population shape, F ∝ T^-TAIL_B_PRIOR (the endurance-tail
+// power law, enduranceTail.js), scaled to the grip's holds by least squares.
+// On pooled first sessions (20 openers, 5 accounts, earlier days only) that
+// cut the median error at the held duration 53% → 28% and misses beyond 2×
+// from 7 to 2. From 2× to 3× the free fit was already as good, so the
+// threshold is 2. Grips with a wider range of holds are fit exactly as before.
+export const SHAPE_MIN_SPAN = 2;
+// Three-exp amplitudes for T^-TAIL_B_PRIOR over 10–300 s (within ~4%; 14% low
+// at 5 s, the conservative side for a max hang). Unit scale at T = 1 s.
+export const POPULATION_SHAPE_AMPS = (() => {
+  const Ts = Array.from({ length: 40 }, (_, i) => 10 * Math.pow(30, i / 39));
+  return fitThreeExpAmps(Ts.map(T => ({ T, F: Math.pow(T, -TAIL_B_PRIOR) })), { lambda: 0 });
+})();
+
+function populationShapePrior(pts) {
+  let num = 0, den = 0;
+  for (const p of pts) {
+    const g = predForceThreeExp(POPULATION_SHAPE_AMPS, p.T);
+    num += p.F * g;
+    den += g * g;
+  }
+  return den > 0 ? POPULATION_SHAPE_AMPS.map(a => a * num / den) : [0, 0, 0];
+}
+
 export function buildThreeExpPriors(history, { upTo = null } = {}) {
   const byGrip = {};
   // Fresh + de-duped, so the prior matches the baseline/estimate/overlay
@@ -360,7 +393,10 @@ export function buildThreeExpPriors(history, { upTo = null } = {}) {
   const out = new Map();
   for (const [grip, pts] of Object.entries(byGrip)) {
     if (pts.length < 2) continue;
-    out.set(grip, fitThreeExpAmps(pts, { lambda: 0 }));
+    const Ts = pts.map(p => p.T);
+    out.set(grip, Math.max(...Ts) / Math.min(...Ts) < SHAPE_MIN_SPAN
+      ? populationShapePrior(pts)
+      : fitThreeExpAmps(pts, { lambda: 0 }));
   }
   return out;
 }

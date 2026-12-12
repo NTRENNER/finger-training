@@ -165,6 +165,25 @@ to retune them continually.
   - Partly addresses "the ladder lags capacity" (post-pilot list); the 10%
     force-consistency rule that kept the session incomplete is unchanged.
   - Version: progression moved to 4.
+- **Sparse grips take the population curve shape** (decided 2026-12-11,
+  during the freeze; the pilot is unaffected). When a grip's fresh holds span
+  less than a 2× range of durations, its prior is the endurance-tail power
+  law (F ∝ T^-0.45, as three-exp amplitudes) scaled to those holds, instead
+  of a free three-component fit.
+  - Why: two holds near one duration can't identify three components, so a
+    tie-break chose the shape. Moving one hand from 160.0 to 160.1 s moved
+    the 70 s load between ~180 and ~11 kg. The warm-up ramp and the 220 s
+    load (~1 kg) came from the same fit.
+  - Evidence: forward-chained on pooled accounts (earlier days only), at the
+    20 sparse first-session openers (5 accounts) the median error at the held
+    duration fell 53% → 28%, mean 107% → 48%, misses beyond 2× 7 → 2. The
+    guarded fit runs ~25% heavy at the median, mostly long holds predicted
+    from short early sessions. From 2× to 3× the free fit was already as
+    good, so the threshold stays at 2.
+  - Owner's data: today's priors, pilot ladders and loads, baselines,
+    improvement, volume response and awards are identical. Seven pre-pilot
+    Analysis observations change (Micro 2026-04-23/25, Prime 2026-07-12).
+  - Version: curve model moved to 3.
 - **Outcome windows** after a session or block:
   - acute, days 2–7: fatigue, not adaptation; recorded but not learned from;
   - adaptation, days 8–21: fresh openers scored against the curve frozen
