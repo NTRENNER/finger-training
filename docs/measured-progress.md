@@ -13,8 +13,11 @@ modeled five-second Max value.
 
 Workouts are grouped by their prescribed domain, so an Endurance prescription
 remains in Endurance even when its achieved opening hold lands short or long.
-Pooled values average the available opening hands within each workout. Nominal
-loads, interrupted efforts, and fitted values are excluded. A duration is considered matched within 10% (or 2 seconds, whichever is larger); force is considered matched within 5% (or 0.25 kg, whichever is larger). If neither dimension matches, the tile falls back to the calibrated baseline and current curves at that domain's fixed reference duration when both are supported. This fallback is labeled as estimated and never presented as a measured repeat. If no supported calibrated comparison exists either, the tile reports that no like-for-like repeat exists rather than implying progress. Each evidence strip
+Pooled values average the available opening hands within each workout, and two
+workouts are paired only when their openings come from the same hands. A hand
+whose opening hold was interrupted has no opening that day; a later, fatigued rep
+never stands in for it. Nominal loads, interrupted efforts, and fitted values are
+excluded. A duration is considered matched within 10% (or 2 seconds, whichever is larger); force is considered matched within 5% (or 0.25 kg, whichever is larger). If neither dimension matches, the tile falls back to the calibrated baseline and current curves at that domain's fixed reference duration when both are supported. This fallback is labeled as estimated and never presented as a measured repeat. If no supported calibrated comparison exists either, the tile reports that no like-for-like repeat exists rather than implying progress. Each evidence strip
 opens the same measured-only workout history used to calculate its comparison. The Peak Force strip instead opens the complete Peak Force trend
 and compares the first observed peak with the current all-time best.
 

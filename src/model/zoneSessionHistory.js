@@ -71,8 +71,10 @@ export function buildZoneSessionHistory(history, {
     const targetS = median(targetDurations);
     if (!(targetS > 0)) continue;
 
-    const openers = reps.filter(isOpenerRep);
-    const comparisonReps = openers.length > 0 ? openers : reps.filter(r => r.failure_valid !== false).slice(0, 1);
+    // Only each hand's own opening hold describes the session. When that hold
+    // was interrupted or excluded, a later rep is fatigued, so the hand has no
+    // opening measurement rather than a stand-in.
+    const comparisonReps = reps.filter(isOpenerRep);
     const openingActualS = mean(numeric(comparisonReps.map(rep => rep.actual_time_s)));
     const openingLoadKg = mean(numeric(comparisonReps.map(rep =>
       measuredOnly ? rep.avg_force_kg : effectiveLoad(rep)
@@ -80,7 +82,8 @@ export function buildZoneSessionHistory(history, {
     if (!(openingActualS > 0) || !(openingLoadKg > 0)) continue;
     if (landedZone(targetS, openingActualS) !== zoneKey) continue;
 
-    const hands = [...new Set(reps.map(rep => rep.hand).filter(hand => hand === "L" || hand === "R"))];
+    const handsOf = rows => [...new Set(rows.map(rep => rep.hand).filter(hand => hand === "L" || hand === "R"))].sort();
+    const hands = handsOf(reps);
     const tutS = reps.reduce((sum, rep) => sum + (Number(rep.actual_time_s) || 0), 0);
     const ratio = openingActualS / targetS;
 
@@ -105,6 +108,8 @@ export function buildZoneSessionHistory(history, {
       repCount: reps.length,
       tutS,
       hands,
+      // The hands whose opening holds make up openingLoadKg / openingActualS.
+      openingHands: handsOf(comparisonReps),
       reps,
     });
   }

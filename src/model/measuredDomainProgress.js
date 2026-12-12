@@ -19,17 +19,23 @@ function measuredResult(session) {
   } : null;
 }
 
+// Pooled openings are averages over the hands that opened. A left-only
+// session against a right-only one compares hands, not progress.
+const sameOpeningHands = (a, b) => (a.openingHands ?? []).join() === (b.openingHands ?? []).join();
+
 // Find the newest observation that has a defensible older match, then use the
-// earliest such match to maximize the comparison span. One dimension must be
-// essentially unchanged: force within 5% (0.25 kg minimum) or duration within
-// 10% (2 s minimum). If neither condition is met, the observations describe
-// different tests and should not be presented as a progress comparison.
+// earliest such match to maximize the comparison span. Both openings must come
+// from the same hands, and one dimension must be essentially unchanged: force
+// within 5% (0.25 kg minimum) or duration within 10% (2 s minimum). If neither
+// condition is met, the observations describe different tests and should not
+// be presented as a progress comparison.
 export function buildLikeForLikeComparison(sessions) {
   if (!Array.isArray(sessions) || sessions.length < 2) return null;
   for (let latestIndex = 0; latestIndex < sessions.length - 1; latestIndex += 1) {
     const latest = sessions[latestIndex];
     const olderSessions = sessions.slice(latestIndex + 1).reverse();
     for (const earlier of olderSessions) {
+      if (!sameOpeningHands(latest, earlier)) continue;
       const forceTolerance = Math.max(
         FORCE_MATCH_FLOOR_KG,
         earlier.openingLoadKg * FORCE_MATCH_FRACTION

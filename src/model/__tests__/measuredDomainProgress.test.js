@@ -134,3 +134,39 @@ test("uses a later comparable pair when the first opening never repeats", () => 
     latest: { date: "2026-07-01", forceKg: 18, durationS: 31 },
   });
 });
+
+// From the 2026-12-11 offline audit (scripts/audits/frozenTraining.test.jsx).
+const power = rows => buildMeasuredDomainProgress(rows, { grip: "Micro" })
+  .domains.find(item => item.key === "power");
+
+test("a left-only session and a right-only session are not a matched change", () => {
+  const comparison = power([
+    rep("left", "2026-12-08", 30, 30, 20, { hand: "L" }),
+    rep("right", "2026-12-09", 30, 30, 30, { hand: "R" }),
+  ]).comparison;
+  expect(comparison).toBeNull();
+});
+
+test("a session whose opener was interrupted is not represented by its second rep", () => {
+  const domain = power([
+    rep("before", "2026-12-08", 30, 30, 20),
+    rep("after", "2026-12-09", 30, 30, 20, { failure_valid: false, force_recording: { capacity_eligible: false } }),
+    rep("after", "2026-12-09", 30, 15, 20, { id: "after-2", rep_num: 2 }),
+  ]);
+  expect(domain.sessions).toBe(1);
+  expect(domain.comparison).toBeNull();
+});
+
+test("a two-hand session compares on the hands whose openers were valid", () => {
+  const both = (id, date, kg, extraR = {}) => [
+    rep(id, date, 30, 30, kg, { id: id + "L", hand: "L" }),
+    rep(id, date, 30, 30, kg, { id: id + "R", hand: "R", ...extraR }),
+  ];
+  const comparison = power([
+    ...both("before", "2026-12-01", 20),
+    ...both("after", "2026-12-09", 21, { failure_valid: false, force_recording: { capacity_eligible: false } }),
+    rep("after", "2026-12-09", 30, 12, 21, { id: "afterR2", hand: "R", rep_num: 2 }),
+  ]).comparison;
+  // Left opened both days; right's only valid hold on 12-09 was a later rep.
+  expect(comparison).toBeNull();
+});
