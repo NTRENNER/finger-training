@@ -65,6 +65,19 @@ test("a boundary probe starts with its exact planned load", () => {
   expect(view.result.current.refWeights.L).toBeCloseTo(1.4, 5);
 });
 
+test("a plan left over from another grip starts as a fresh session on this grip", () => {
+  const { view, addReps } = setup();
+  act(() => view.result.current.startSession({ ...cfg, grip: "Crusher", goal: "power", targetTime: 30, repsPerSet: 6,
+    ladderLoadByHand: { L: 20 }, decision: { version: 1, grip: "Micro", source: "ladder" } }));
+  expect(view.result.current.config).toMatchObject({ grip: "Crusher", goal: "", targetTime: 45, repsPerSet: 5,
+    ladderLoadByHand: null, decision: null });
+  expect(view.result.current.refWeights.L).not.toBe(20);
+  act(() => view.result.current.handleRepDone({ actualTime: 40, manualLoadKg: 30 }));
+  const rep = addReps.mock.calls[0][0][0];
+  expect(rep).toMatchObject({ grip: "Crusher", target_duration: 45 });
+  expect(rep.force_recording?.decision).toBeUndefined();
+});
+
 test("interrupted measurement and validity survive recording without the failure timing offset", () => {
   const { view, addReps } = setup();
   act(() => view.result.current.startSession(cfg));

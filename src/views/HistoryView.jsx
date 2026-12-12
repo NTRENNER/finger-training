@@ -82,6 +82,16 @@ export function addRepDefaultHand({ sticky, sessKey, sessHand, reps }) {
   return "L";
 }
 
+// "B" when a set of reps has both hands, else the one hand, else the fallback
+// (legacy "B" rows and rows without a hand).
+function handOfReps(reps, fallback) {
+  const hands = new Set(reps.map(r => r.hand));
+  if (hands.has("L") && hands.has("R")) return "B";
+  if (hands.has("L")) return "L";
+  if (hands.has("R")) return "R";
+  return fallback;
+}
+
 export function HistoryView({
   history,
   // Optional opts passed through to the prescription engine when we
@@ -239,7 +249,7 @@ export function HistoryView({
     // (2026-07 fix). See addRepDefaultHand for the resolution order.
     setEditRepHand(addRepDefaultHand({
       sticky: lastAddHandRef.current, sessKey,
-      sessHand: sess?.hand, reps: sess?.reps,
+      sessHand: sess?.sessionHand, reps: sess?.allReps,
     }));
     setEditRepRest("");   // empty = saveRepAdd will default to 20s (matches sync.js fallback)
   };
@@ -248,10 +258,7 @@ export function HistoryView({
     const loadKg = fromDisp(parseFloat(editRepLoad), unit);
     const time   = parseFloat(editRepTime);
     if (!loadKg || !time) return;
-    const existingReps = sess.reps;
-    const maxRepNum = existingReps.length
-      ? Math.max(...existingReps.map(r => r.rep_num || 0))
-      : 0;
+    const existingReps = sess.allReps;
     const maxSetNum = existingReps.length
       ? Math.max(...existingReps.map(r => r.set_num || 1))
       : 1;
@@ -264,14 +271,19 @@ export function HistoryView({
     if (editRepHand === "L" || editRepHand === "R") {
       newHand = editRepHand;
     } else {
-      newHand = sess.hand;
-      if (sess.hand === "B") {
+      newHand = sess.sessionHand;
+      if (sess.sessionHand === "B") {
         const lastHand = existingReps.length ? existingReps[existingReps.length - 1].hand : null;
         newHand = lastHand === "L" ? "R" : "L";
       }
     }
     // Remember this choice so the next add to this session defaults to it.
     lastAddHandRef.current = { sessKey: addingRep, hand: newHand };
+    // Reps are numbered within their set and hand, as the runner numbers
+    // them: rep 1 of each hand is that hand's opener.
+    const maxRepNum = Math.max(0, ...existingReps
+      .filter(r => (r.set_num || 1) === maxSetNum && r.hand === newHand)
+      .map(r => r.rep_num || 0));
     const newRep = {
       date:            sess.date,
       grip:            sess.grip,
@@ -291,6 +303,7 @@ export function HistoryView({
       prescribed_load_kg: loadKg,
       weight_kg:          loadKg,
       peak_force_kg:      null,  // unknown for manual entries (Tindeq captures it live)
+      load_provenance:    "nominal_setting", // typed in, like a live typed-in load
       set_num:         maxSetNum,
       rep_num:         maxRepNum + 1,
       // rest_s: prefer the user's typed value if present, otherwise
@@ -313,13 +326,19 @@ export function HistoryView({
     if (!newSessGrip || newSessReps.length === 0) return;
     const genId = () => { try { return crypto.randomUUID(); } catch { return `mr_${Date.now()}_${Math.random().toString(36).slice(2,9)}_${Math.random().toString(36).slice(2,5)}`; } };
     const sessionId = genId();
+    const repsByHand = {};
     const reps = newSessReps.map((r, i) => {
       const loadKg = fromDisp(parseFloat(r.load), unit);
+      const hand = r.hand || (i % 2 === 0 ? "L" : "R");
+      // Numbered within each hand (L1, R1, L2, R2 …), as the runner numbers
+      // them. One count across both hands left the second hand without a
+      // rep 1, so its opener never reached the curve or the ladder.
+      repsByHand[hand] = (repsByHand[hand] || 0) + 1;
       return {
         id:              genId(),   // unique id so addReps dedup doesn't drop reps 2+
         date:            newSessDate,
         grip:            newSessGrip,
-        hand:            r.hand || (i % 2 === 0 ? "L" : "R"),
+        hand,
         target_duration: newSessTarget,
         actual_time_s:   parseFloat(r.time),
         // Manual session entry — see comment on the rep-add path above
@@ -332,8 +351,9 @@ export function HistoryView({
         prescribed_load_kg: loadKg,
         weight_kg:          loadKg,
         peak_force_kg:      null,  // unknown for manual entries (Tindeq captures it live)
+        load_provenance:    "nominal_setting", // typed in, like a live typed-in load
         set_num:         1,
-        rep_num:         i + 1,
+        rep_num:         repsByHand[hand],
         rest_s:          0,
         session_id:      sessionId,
         failed:          isShortfall(parseFloat(r.time), newSessTarget),
@@ -423,22 +443,25 @@ export function HistoryView({
   // date visible and the group's displayed date honest.
   // Derive `hand` from the union of rep hands so a Both-mode session
   // with L and R reps shows "Both" (not just the first rep's hand).
+  // `reps` and `hand` follow the filters (what the card shows); `allReps` and
+  // `sessionHand` are the whole session, which edit, delete and add act on.
+  // A hand filter used to make a two-hand session look one-handed, so Done
+  // rewrote the hidden hand's reps and Delete removed reps it never counted.
   const grouped = useMemo(() => {
+    const keyOf = r => `${r.session_id || r.date}|${r.date}`;
     const map = {};
     for (const r of filtered) {
-      const key = `${r.session_id || r.date}|${r.date}`;
-      if (!map[key]) map[key] = { date: r.date, grip: r.grip, hand: r.hand, target_duration: r.target_duration, reps: [] };
+      const key = keyOf(r);
+      if (!map[key]) map[key] = { date: r.date, grip: r.grip, hand: r.hand, target_duration: r.target_duration, reps: [], allReps: [] };
       map[key].reps.push(r);
     }
+    for (const r of history) map[keyOf(r)]?.allReps.push(r);
     for (const sess of Object.values(map)) {
-      const hands = new Set(sess.reps.map(r => r.hand).filter(Boolean));
-      if (hands.has("L") && hands.has("R")) sess.hand = "B";
-      else if (hands.has("L")) sess.hand = "L";
-      else if (hands.has("R")) sess.hand = "R";
-      // else leave the original (covers legacy "B" and empty)
+      sess.hand = handOfReps(sess.reps, sess.hand);
+      sess.sessionHand = handOfReps(sess.allReps, sess.hand);
     }
     return Object.values(map).sort((a, b) => a.date < b.date ? 1 : -1);
-  }, [filtered]);
+  }, [filtered, history]);
 
   // Per-card chart inputs, hoisted out of the render path. The session
   // cards used to call buildRepCurveBundle + buildPhysModel inline in
@@ -846,7 +869,7 @@ export function HistoryView({
                     >📝</button>
                     <button onClick={() => {
                       setEditKey(cardKey);
-                      setEditHand(sess.hand);
+                      setEditHand(sess.sessionHand);
                       setEditGrip(sess.grip);
                       setEditTarget(sess.target_duration);
                       setRepEditMode(cardKey);   // also enable per-rep editing
@@ -864,8 +887,9 @@ export function HistoryView({
                         OK/Cancel choice on a clearly separated dialog —
                         much harder to dismiss by accident. */}
                     <button onClick={() => {
-                      const n = sess.reps?.length ?? 0;
-                      const msg = `Delete this session?\n\n${n} rep${n === 1 ? "" : "s"} · ${sess.grip || ""} · ${sess.date}\n\nThis cannot be undone.`;
+                      const n = sess.allReps.length;
+                      const handsText = { B: "both hands", L: "left hand", R: "right hand" }[sess.sessionHand];
+                      const msg = `Delete this session?\n\n${[`${n} rep${n === 1 ? "" : "s"}`, handsText, sess.grip, sess.date].filter(Boolean).join(" · ")}\n\nThis cannot be undone.`;
 
                       if (window.confirm(msg)) {
                         // deleteSession in useRepHistory removes EVERY rep
@@ -878,7 +902,7 @@ export function HistoryView({
                         // only this card's reps go.
                         const spansOtherDates = history.some(r =>
                           (r.session_id || r.date) === sessKey && r.date !== sess.date);
-                        if (spansOtherDates) sess.reps.forEach(r => onDeleteRep(r));
+                        if (spansOtherDates) sess.allReps.forEach(r => onDeleteRep(r));
                         else onDeleteSession(sessKey);
                       }
                     }} style={{
@@ -903,9 +927,12 @@ export function HistoryView({
                     r.hand === "L" || r.hand === "R") and made the entire
                     session disappear from view. The session-edit hand
                     picker now mass-converts every rep to L or R; the rep
-                    editor handles per-rep L/R changes for mixed sessions. */}
+                    editor handles per-rep L/R changes for mixed sessions.
+                    Two-hand sessions get no session-level picker: L1/R1
+                    become two copies of the same (set, rep, hand) slot when
+                    mass-converted, so their hands change rep by rep. */}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-                  <div style={{ display: "flex", gap: 4 }}>
+                  {sess.sessionHand !== "B" && <div style={{ display: "flex", gap: 4 }}>
                     {["L","R"].map(h => (
                       <button key={h} onClick={() => setEditHand(h)} style={{
                         padding: "4px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
@@ -913,7 +940,7 @@ export function HistoryView({
                         color: editHand === h ? "#fff" : C.muted,
                       }}>{h === "L" ? "Left" : "Right"}</button>
                     ))}
-                  </div>
+                  </div>}
                   {/* Grip selector — pills matching the Hand and Zone
                       rows above/below. Built from gripPresets first
                       (Crusher / Micro / Thunder), then any historical
@@ -955,10 +982,13 @@ export function HistoryView({
                     // open, which can be "B" for Both-mode sessions. If
                     // the user taps Done without touching the picker,
                     // skip the hand field — leave per-rep hands intact.
-                    const updates = { grip: editGrip, target_duration: editTarget };
-                    if (sess.reps.some(isMixedDomainRep)) delete updates.target_duration;
-                    if (editHand === "L" || editHand === "R") updates.hand = editHand;
-                    onUpdateSession(sessKey, updates);
+                    // Only fields the user changed are written. The hand
+                    // changes only on a one-hand session switched to the other.
+                    const updates = {};
+                    if (editGrip !== sess.grip) updates.grip = editGrip;
+                    if (editTarget !== sess.target_duration && !sess.allReps.some(isMixedDomainRep)) updates.target_duration = editTarget;
+                    if ((editHand === "L" || editHand === "R") && sess.sessionHand !== "B" && editHand !== sess.sessionHand) updates.hand = editHand;
+                    if (Object.keys(updates).length > 0) onUpdateSession(sessKey, updates);
                     setEditKey(null);
                     setRepEditMode(null);
                     closeRepEdit();

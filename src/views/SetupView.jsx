@@ -55,6 +55,7 @@ import { BwPrompt } from "./BodyWeightEntry.jsx";
 import { buildThreeExpPriors } from "../model/threeExp.js";
 import { SessionPlanCard } from "./cards/SessionPlanCard.jsx";
 import { GripCoverageSelector } from "./cards/GripCoverageSelector.jsx";
+import { configForGrip } from "../lib/sessionConfig.js";
 
 // ────────────────────────────────────────────────────────────────
 // SETUP VIEW
@@ -94,7 +95,7 @@ export function SetupView({
   volumeReady = true,
   pilotEnrollment = null,
 }) {
-  const handleGrip = (g) => setConfig(c => ({ ...c, grip: g }));
+  const handleGrip = (g) => setConfig(c => configForGrip(c, g));
 
   const threeExpPriors = useMemo(() => buildThreeExpPriors(history), [history]);
 

@@ -17,6 +17,20 @@ test('the break window is the curve anchor window', () => {
   expect(daysAwayFromGrip(history, 'Crusher', '2027-06-01')).toBeNull(); // never trained
 });
 
+// Audit 2026-12-11: a warm-up Peak Test on the day back counted as training,
+// so the restart disappeared and the old ladder came back.
+test('a Peak Test or warm-up pull on the way back does not hide the break', () => {
+  const measurement = (id, version, hand) => ({ id: `${id}-${hand}`, grip: 'Micro', hand, date: '2027-03-10',
+    session_id: id, set_num: 1, rep_num: 1, target_duration: 5, actual_time_s: 3, avg_force_kg: 25, peak_force_kg: 30,
+    prescribed_load_kg: 0, load_provenance: 'measured_force', failure_valid: false,
+    force_recording: { session_protocol: { id, version } } });
+  const withMeasurements = [...history, ...['L', 'R'].flatMap(hand => [
+    measurement('peak_test', 2, hand), measurement('warmup_potentiation', 1, hand)])];
+  expect(daysAwayFromGrip(withMeasurements, 'Micro', '2027-03-10')).toEqual({ days: 90, lastDate: '2026-12-10' });
+  expect(ladder('2027-03-10', withMeasurements)).toMatchObject({ decision: 'return', reps: LADDER_MIN_REPS,
+    basis: { date: '2026-12-10', expectedHands: ['L', 'R'] } });
+});
+
 test('within the window the ladder continues as before', () => {
   expect(ladder('2027-01-09')).toEqual(ladder(null));
   expect(ladder('2027-01-09').decision).toBe('recalibrate_up');

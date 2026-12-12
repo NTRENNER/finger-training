@@ -1,6 +1,7 @@
 import { firstTrainingSessionRows } from "./firstSessionEvidence.js";
 import { isPeakTestRep } from './peakForce.js';
 import { isMixedDomainRep } from './mixedDomain.js';
+import { isPotentiationMeasurement } from './potentiationRfd.js';
 // ─────────────────────────────────────────────────────────────
 // DENSITY LADDER — rep-count progression at constant load
 // ─────────────────────────────────────────────────────────────
@@ -102,13 +103,15 @@ const dayNumber = ymd => {
 };
 
 // Days since this grip was last trained, when more than LADDER_BREAK_DAYS;
-// otherwise null.
+// otherwise null. Only training counts: a Peak Test or warm-up pull is a
+// measurement, so one taken on the way back must not hide the break.
+const isTrainingRow = r => !isPeakTestRep(r) && !isPotentiationMeasurement(r);
 export function daysAwayFromGrip(history, grip, today) {
   const t = dayNumber(today);
   if (t == null) return null;
   let last = null;
   for (const r of history || []) {
-    if (r && r.grip === grip && r.date && r.date <= today && (last == null || r.date > last)) last = r.date;
+    if (r && r.grip === grip && r.date && r.date <= today && isTrainingRow(r) && (last == null || r.date > last)) last = r.date;
   }
   if (!last) return null;
   const days = Math.round(t - dayNumber(last));
@@ -118,7 +121,7 @@ export function daysAwayFromGrip(history, grip, today) {
 function returnLadder(history, grip, away, expectedHands) {
   const hands = Array.isArray(expectedHands) && expectedHands.length > 0
     ? [...new Set(expectedHands.filter(h => h === "L" || h === "R"))]
-    : [...new Set((history || []).filter(r => r?.grip === grip && r.date === away.lastDate)
+    : [...new Set((history || []).filter(r => r?.grip === grip && r.date === away.lastDate && isTrainingRow(r))
       .map(r => (r.hand === "R" ? "R" : "L")))].sort();
   return {
     T: null, // the engine's time, not the last one before the break

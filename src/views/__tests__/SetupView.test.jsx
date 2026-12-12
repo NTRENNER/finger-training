@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { SetupView } from "../SetupView.jsx";
+import { PLAN_DEFAULTS } from "../../lib/sessionConfig.js";
 
 const GOAL_CONFIG = {
   max_strength:       { label: "Max Strength",       emoji: "M", color: "#c83838", refTime: 5 },
@@ -104,4 +105,16 @@ test("it settles when optional list props are left out", () => {
   };
   render(<Bare />);
   expect(screen.getByRole("button", { name: /Start Session/ })).toBeEnabled();
+});
+
+// Audit 2026-12-11: picking a trained grip and then one with no history kept
+// the first grip's plan (target, reps, ladder loads, and a decision naming
+// the first grip), and Start ran it on the new grip.
+test("switching to a grip with no plan of its own drops the previous grip's plan", () => {
+  let latest;
+  render(<Screen onConfig={c => { latest = c; }} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Prime,/ }));
+  expect(latest.decision?.grip).toBe("Prime");
+  fireEvent.click(screen.getByRole("button", { name: /^Crusher,/ }));
+  expect(latest).toMatchObject({ grip: "Crusher", hand: "Both", ...PLAN_DEFAULTS });
 });

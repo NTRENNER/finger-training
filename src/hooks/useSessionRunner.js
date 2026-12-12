@@ -74,6 +74,7 @@ import { buildMixedLoadModel, prepareMixedPrediction, completeMixedPrediction } 
 import { mixedReadinessModel, prepareAdaptiveMixedPrediction, mixedLoadProtocolFields } from '../model/mixedLoadPrescription.js';
 import { MAX_TEST_ATTEMPTS, MAX_TEST_REST_S, MAX_TEST_TARGET_S } from '../model/peakForce.js';
 import { MIXED_DOMAIN_ID, MIXED_DOMAIN_REST_S, mixedDomainSteps, validMixedDomainPlan } from '../model/mixedDomain.js';
+import { PLAN_DEFAULTS } from "../lib/sessionConfig.js";
 
 // Manual-timing offset (June 2026): non-Tindeq users tap Done a beat
 // after they actually fail. When they opt in at session start, they
@@ -98,10 +99,7 @@ export function useSessionRunner({
   const [rawConfig, setConfig] = useState(() => ({
     hand:       "Both",
     grip:       "",
-    goal:       "",  // zone key (e.g., "power") set when ContinuousPickCard applies its plan
-    repsPerSet: 5,
-    targetTime: 45,
-    restTime:   20,
+    ...PLAN_DEFAULTS,
     // Pre-workout cookedness scalar (0–10), or null for "not stated".
     // Set by the SessionPlanCard slider, and ONLY by the user touching
     // it. The default is null rather than 0 because 0 is a claim —
@@ -112,19 +110,6 @@ export function useSessionRunner({
     // returns 1.0). The applied adjustment is saved on this session.
     cooked: null,
     adjustLoadForFatigue: false,
-    // Density-ladder pinned loads ({ L?, R? } fresh-equivalent kg, or
-    // null when the ladder isn't active). Set by SessionPlanCard's
-    // onApplyPlan; startSession prefers these over re-prescribing so
-    // "same weight, more reps" holds between ladder rungs.
-    ladderLoadByHand: null,
-    // Exact fresh-equivalent loads for one-off measurement protocols
-    // such as sparse-grip upper/lower boundary probes. Null during
-    // ordinary curve-driven sessions.
-    plannedLoadByHand: null,
-    mixedDomainPlan: null,
-    volumePlan: null,
-    plannedSets: 1,
-    peakTest: false,
   }));
 
   // No derived fields anymore — config is rawConfig.
@@ -242,6 +227,9 @@ export function useSessionRunner({
   // is ignored, so the plain Start button keeps working unchanged.
   const startSession = useCallback((override) => {
     let cfg = (override && override.grip) ? override : config;
+    // A plan belongs to the grip it was made for. One left over from another
+    // grip (its decision names that grip) starts as a fresh session instead.
+    if (cfg.decision?.grip && cfg.decision.grip !== cfg.grip) cfg = { ...cfg, ...PLAN_DEFAULTS };
     const startedDay = today();
     // Recheck at start: an old preview or restored config cannot bypass access.
     if ((cfg.mixedDomainPlan || cfg.volumePlan) && !betaEligibility(history, startedDay, cfg.grip).eligible) return false;
