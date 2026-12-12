@@ -1,4 +1,4 @@
-import { isValidFailureRep, isCapacityEvidenceRep, isNominalPrescriptionRep } from './forceRecording.js';
+import { isValidFailureRep, isNominalPrescriptionRep } from './forceRecording.js';
 // ─────────────────────────────────────────────────────────────
 // ADAPTIVE WARM-UP PROTOCOL GENERATOR
 // ─────────────────────────────────────────────────────────────
@@ -59,7 +59,7 @@ import {
   buildThreeExpPriors,
   THREE_EXP_LAMBDA_DEFAULT,
 } from "./threeExp.js";
-import { effectiveLoad, SANE_MAX_KG, isSeedArtifactRep, isFirstSetRep } from "./load.js";
+import { effectiveLoad, SANE_MAX_KG, isSeedArtifactRep, curveFitReps } from "./load.js";
 import { computePersonalRecoveryTaus } from "./recoveryFit.js";
 import { PHYS_MODEL_DEFAULT } from "./fatigue.js";
 
@@ -156,16 +156,16 @@ function restForGrip(baseRestSec, grip, personalTaus) {
 // the AnalysisView grip3xEstimates pattern: per-grip prior + adaptive
 // shrinkage.
 function fitGripAmps(history, grip, nominal = false) {
-  // Prefer measured capacity. Only the explicit fallback uses fresh manual
-  // load anchors; it is labeled as an estimate and never enters the real fit.
-  // Optional sets (2+) are fatigued volume and never shape a fresh-state
-  // curve (isFirstSetRep; audit 2026-12-11).
-  const pts = (history || [])
-    .filter(r =>
-      (nominal ? isNominalPrescriptionRep(r) && !r.force_recording?.session_protocol && !isSeedArtifactRep(r) : isCapacityEvidenceRep(r) && isFirstSetRep(r)) && r.grip === grip &&
-      effectiveLoad(r) > 0 &&
-      r.actual_time_s > 0
-    )
+  // Prefer measured capacity: the shared curve basis (curveFitReps), fresh
+  // openers only, like every capacity curve. Later reps and optional sets
+  // are fatigued and pulled the warm-up light (2026-12-12). Only the explicit
+  // fallback uses fresh manual load anchors; it is labeled as an estimate and
+  // never enters the real fit.
+  const rows = nominal
+    ? (history || []).filter(r => isNominalPrescriptionRep(r) && !r.force_recording?.session_protocol && !isSeedArtifactRep(r))
+    : curveFitReps(history || []);
+  const pts = rows
+    .filter(r => r.grip === grip && effectiveLoad(r) > 0 && r.actual_time_s > 0)
     .map(r => ({ T: r.actual_time_s, F: effectiveLoad(r) }));
   if (pts.length < 2) return null;
   const priors = nominal ? null : buildThreeExpPriors(history);

@@ -146,3 +146,24 @@ test('both modes use 45s long holds and calculate the Micro load for that durati
   expect(boulder.steps.find(s => s.id === 'perfusion-crusher-hard').targetSec).toBe(30);
   expect(route.steps.find(s => s.id === 'perfusion-crusher-hard').targetSec).toBe(45);
 });
+
+// Replays the owner's case (2026-12-12): five-rep sessions put four fatigued
+// holds beside each opener, and fitting them made the curve fail ~40% early.
+// Dec 9 Crusher openers held ~36 kg for 51 s while the warm-up assumed
+// failure at 50 s with ~26 kg.
+test('later reps of a session do not shape the warm-up curve', () => {
+  const day = (d, grip, T, F) => ['L', 'R'].flatMap(hand => [1, 0.62, 0.45, 0.35, 0.28].map((share, i) => ({
+    grip, hand, date: `2026-12-0${d}`, session_id: `${grip}-${d}`, session_started_at: `2026-12-0${d}T10:00:00Z`,
+    set_num: 1, rep_num: i + 1, actual_time_s: Math.round(T * share), target_duration: T,
+    avg_force_kg: F, peak_force_kg: F + 6, failure_valid: true, load_provenance: 'measured_force',
+  })));
+  const sessions = [
+    ...day(1, 'Crusher', 20, 42), ...day(3, 'Crusher', 70, 33), ...day(5, 'Crusher', 115, 27),
+    ...day(2, 'Micro', 20, 16), ...day(4, 'Micro', 70, 12), ...day(6, 'Micro', 115, 10),
+  ];
+  const perfusion = history => generateWarmupProtocol({ history, bodyWeightKg: BW }).steps
+    .filter(s => s.id.startsWith('perfusion-')).map(s => [s.id, s.targetLoadKg]);
+  const openersOnly = perfusion(sessions.filter(r => r.rep_num === 1));
+  expect(openersOnly).toHaveLength(3);
+  expect(perfusion(sessions)).toEqual(openersOnly);
+});
