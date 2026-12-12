@@ -8,10 +8,10 @@ npm run audit:frozen
 
 The audit runs synthetic workouts in Jest. It uses the real planner, runner and analysis code, with local test storage, a fixed clock and no account or device. The default test suite excludes this directory.
 
-Three controls pass and eleven checks fail on the December 11 review branch. The manual History expectation check now runs in the regular suite. Expect a nonzero exit while defects remain. Several checks expose the same underlying issue. The results give no estimate of how often an athlete encounters it.
+Three controls pass and five checks fail as of December 11 (curve v4). These checks now run in the regular suite: the manual History expectation, the sparse-history load and warm-up checks (`src/views/__tests__/SparseHistoryPlans.test.jsx`) and the two comparison checks (`src/model/__tests__/measuredDomainProgress.test.js`). Expect a nonzero exit while defects remain. Several checks expose the same underlying issue. The results give no estimate of how often an athlete encounters it.
 
 - The controls cover manual and accepted loads, stability at nearly equal durations and same-hand comparisons.
-- The remaining checks cover unsupported loads, preview versus Start, missing and disputed evidence, and mismatched comparisons.
+- The remaining checks cover a warm-up built from optional sets, preview versus Start (two checks), a first manual hold with no weight, and a disputed opener re-entering through the manual fallback.
 
 The twofold jump check and input ceiling flag gross errors only. They cannot establish that a suggested load is appropriate. If the app later withholds a recommendation, explicitly test the withheld state and verify that Start cannot restore it. As fixes land, move the corresponding regression cases into the normal suite.
 

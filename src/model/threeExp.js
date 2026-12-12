@@ -61,9 +61,11 @@ export const THREE_EXP_SLOW_TAU_S = 480;
 // Bump when the curve fit's behavior changes (time constants, priors,
 // shrinkage). Stored with every session decision (docs/model-roadmap.md).
 // 2 (2026-12-10): typed-in and planned loads are fit like measured ones.
-// 3 (2026-12-11): a grip whose holds span less than SHAPE_MIN_SPAN takes
+// 3 (2026-12-11): a grip whose holds span less than 2x took
 //    the population curve shape instead of a free fit (buildThreeExpPriors).
-export const CURVE_MODEL_VERSION = 3;
+// 4 (2026-12-11): every grip prior is a fit shrunk slightly toward the
+//    population shape (GRIP_PRIOR_SHAPE_LAMBDA), replacing the span cutoff.
+export const CURVE_MODEL_VERSION = 4;
 export const THREE_EXP_TAUS = [
   PHYS_MODEL_DEFAULT.tauD.fast,    // 10s
   PHYS_MODEL_DEFAULT.tauD.medium,  // 30s
@@ -346,19 +348,30 @@ export const ENDURANCE_CEILING_T = 240;
 // heavily-shrunk baseline window then gets dragged UP toward your
 // current strength, erasing real improvement. Current/"now" fits pass
 // no cutoff (they legitimately see everything).
-// ── Population curve shape for sparse grips (2026-12-11) ──
-// The grip prior is a free three-component fit (lambda 0). When a grip's holds
-// all sit near one duration, that fit can't tell the components apart: two
-// holds at ~160 s fit a fast-only and a slow-only curve equally well, and a
-// tie-break picked one. 160.0 vs 160.1 s moved the 70 s load ~180 kg ↔ 11 kg
-// (audit 2026-12-11). Below SHAPE_MIN_SPAN (longest / shortest hold) the prior
-// is instead the population shape, F ∝ T^-TAIL_B_PRIOR (the endurance-tail
-// power law, enduranceTail.js), scaled to the grip's holds by least squares.
-// On pooled first sessions (20 openers, 5 accounts, earlier days only) that
-// cut the median error at the held duration 53% → 28% and misses beyond 2×
-// from 7 to 2. From 2× to 3× the free fit was already as good, so the
-// threshold is 2. Grips with a wider range of holds are fit exactly as before.
-export const SHAPE_MIN_SPAN = 2;
+// ── Population curve shape for the grip prior (2026-12-11) ──
+// The grip prior used to be a free three-component fit (lambda 0). When the
+// holds don't pin all three components down, many curves fit them equally
+// well and a tie-break picked one. Holds near one duration were the first case
+// found: 160.0 vs 160.1 s moved the 70 s load ~180 kg ↔ 11 kg (audit
+// 2026-12-11). Two clusters of holds have the same problem at any spacing:
+// 150 and 300 s at a steep drop gave a 30 s load of 187 kg from 10 kg holds.
+// A first fix (curve v3) used the population shape below a 2x hold range and
+// the free fit above it, which left a cliff at 2x (14 kg ↔ 187 kg for 299.9 vs
+// 300 s) and the blow-ups above it.
+//
+// Now every grip prior is fit with a small ridge toward the population shape,
+// F ∝ T^-TAIL_B_PRIOR (the endurance-tail power law, enduranceTail.js), scaled
+// to the grip's holds by least squares. Any positive ridge makes the best fit
+// unique, so the prior moves smoothly with the data: no tie-breaks, no cliff.
+// The holds still decide every component they determine; the shape only fills
+// in what they can't. Loss and penalty are both in kg², so the strength is the
+// same for every grip, and it fades relative to the data as holds accumulate.
+// Pooled backtest (6 accounts, earlier days only, 423 openers): accuracy at
+// the held duration unchanged (median error 9-10%), priors more than 2x off
+// the population shape at 20 s 2 → 0. Owner pilot replay (Nov 1 - Dec 10):
+// 2 of 1,356 hand loads moved, both Nov 5-6 (Micro max strength, -0.5%).
+// 0.005 gave the same replay; 0.02 moved two more loads.
+export const GRIP_PRIOR_SHAPE_LAMBDA = 0.01;
 // Three-exp amplitudes for T^-TAIL_B_PRIOR over 10–300 s (within ~4%; 14% low
 // at 5 s, the conservative side for a max hang). Unit scale at T = 1 s.
 export const POPULATION_SHAPE_AMPS = (() => {
@@ -393,10 +406,7 @@ export function buildThreeExpPriors(history, { upTo = null } = {}) {
   const out = new Map();
   for (const [grip, pts] of Object.entries(byGrip)) {
     if (pts.length < 2) continue;
-    const Ts = pts.map(p => p.T);
-    out.set(grip, Math.max(...Ts) / Math.min(...Ts) < SHAPE_MIN_SPAN
-      ? populationShapePrior(pts)
-      : fitThreeExpAmps(pts, { lambda: 0 }));
+    out.set(grip, fitThreeExpAmps(pts, { prior: populationShapePrior(pts), lambda: GRIP_PRIOR_SHAPE_LAMBDA }));
   }
   return out;
 }

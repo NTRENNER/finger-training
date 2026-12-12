@@ -6,7 +6,7 @@ import { useSessionRunner } from '../../src/hooks/useSessionRunner.js';
 import { ZONE6, ZONE_REF_T } from '../../src/model/zones.js';
 import { buildThreeExpPriors } from '../../src/model/threeExp.js';
 import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
-import { curveFitReps, effectiveLoad, trendForceKg, SANE_MAX_KG } from '../../src/model/load.js';
+import { curveFitReps, effectiveLoad, trendForceKg } from '../../src/model/load.js';
 import { generateWarmupProtocol } from '../../src/model/warmup.js';
 import { peakMeasurementRecord } from '../../src/model/peakTest.js';
 import { buildMeasuredDomainProgress } from '../../src/model/measuredDomainProgress.js';
@@ -108,38 +108,8 @@ describe('Controls', () => {
 });
 
 describe('Sparse histories', () => {
-  // A factor of two here is a coarse regression alarm, never a prescription limit.
-  test.each(['preview', 'start'])('Changing one opener by 0.1 s cannot double the 30 s load at %s', field => {
-    const loads = [299.9, 300].map(seconds => {
-      const result = plan([
-        ...workout(8, 'Micro', 160, [150, 151], [10, 10]),
-        ...workout(10, 'Micro', 220, [seconds, 299], [5, 5]),
-      ]);
-      expect(result.seconds).toBe(30);
-      return result[field].L;
-    });
-    expect(Math.min(...loads)).toBeGreaterThan(0);
-    expect(Math.max(...loads)).toBeLessThan(2 * Math.min(...loads));
-  });
-
-  test('The Crusher ramp stays stable across the twofold duration boundary', () => {
-    const loads = [169.9, 170, 170.1].map(seconds => {
-      const history = workout(10, 'Crusher', 45, [85, seconds], [15, 10], 5);
-      return crusherWarmup(history).find(step => step.id === 'ladder-crusher-1')?.targetLoadKg;
-    });
-    expect(Math.min(...loads)).toBeGreaterThan(0);
-    expect(Math.max(...loads)).toBeLessThan(2 * Math.min(...loads));
-  });
-
-  test('Four distinct long openers cannot generate an impossible two-hand warm-up', () => {
-    const steps = crusherWarmup([
-      ...workout(8, 'Crusher', 45, [85, 90], [16, 15], 5),
-      ...workout(10, 'Crusher', 220, [171, 182], [12, 12]),
-    ]);
-    const weights = steps.filter(s => s.type === 'hang').map(s => s.targetLoadKg);
-    expect(Math.max(0, ...weights)).toBeLessThan(2 * SANE_MAX_KG);
-  });
-
+  // The 0.1 s, twofold-boundary and four-opener checks moved to
+  // src/views/__tests__/SparseHistoryPlans.test.jsx when curve v4 fixed them.
   test('Optional sets alone cannot supply a fresh warm-up curve', () => {
     const history = workout(10, 'Crusher', 45, [85, 90], [16, 15]).map(r => ({ ...r, set_num: 2 }));
     expect(crusherWarmup(history).some(step => step.targetLoadKg > 0)).toBe(false);
@@ -184,15 +154,5 @@ describe('Workout and data integrity', () => {
   });
 });
 
-describe('Performance comparisons', () => {
-  test('Opposite hands alone cannot establish a matched change', () => {
-    expect(powerComparison([pair(8, 30, 20, true)[0], pair(9, 30, 30, true)[1]])).toBeNull();
-  });
-
-  test('An interrupted opener cannot be replaced by the second rep', () => {
-    const row = pair(9, 30, 20, true)[0];
-    const bad = { ...row, failure_valid: false, force_recording: { capacity_eligible: false } };
-    const second = { ...row, rep_num: 2, id: 'later-rep', actual_time_s: 15 };
-    expect(powerComparison([pair(8, 30, 20, true)[0], bad, second])).toBeNull();
-  });
-});
+// The opposite-hand and interrupted-opener comparison checks moved to
+// src/model/__tests__/measuredDomainProgress.test.js when they were fixed.

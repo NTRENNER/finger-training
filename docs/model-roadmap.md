@@ -184,6 +184,31 @@ to retune them continually.
     improvement, volume response and awards are identical. Seven pre-pilot
     Analysis observations change (Micro 2026-04-23/25, Prime 2026-07-12).
   - Version: curve model moved to 3.
+- **Grip priors lean on the population shape smoothly** (decided 2026-12-11,
+  during the freeze; replaces the 2× cutoff above). Every grip prior is a
+  three-component fit with a small ridge (λ = 0.01, in kg²) toward the
+  population shape scaled to the grip's holds.
+  - Why: the cutoff left a cliff. Holds at 150 and 299.9 s gave a 30 s load
+    of 14 kg; at 300 s, 187 kg. Above 2× the free fit's tie-breaks remained.
+    Two clusters of holds can't identify three components at any spacing, so
+    a ridge that fades to zero at some range only moves the cliff (with a 4×
+    fade, 100/380 s gave 9 kg and 100/420 s gave 62 kg). Any positive ridge
+    makes the best fit unique, so it moves smoothly with the data.
+  - Evidence: forward-chained on pooled accounts (6 accounts, 423 openers,
+    earlier days only), accuracy at the held duration is unchanged (median
+    error 9% vs 10%, mean 17%, same misses beyond 2×). Priors more than 2×
+    off the population shape at 20 s fell from 2 to 0. Narrow-range grips
+    (19 openers) tie at a mean error of 50%. λ of 0.005 and 0.02 gave the
+    same results.
+  - Owner's data: pilot ladders and pilot-card loads are identical from
+    Nov 7 through Dec 10, block A included. Four block-B days change: Micro
+    max strength left, Nov 5–6, 19.1 → 19.0 kg; Prime pilot card left,
+    Nov 23–27, 3.5 → 3.4 kg. The pilot report changes only its curve-version
+    label. Analysis improvement totals: Micro 26 → 27%, Crusher and Prime
+    unchanged. Zone splits move up to 5 points (Micro power 45 → 40, strength
+    25 → 28) because the April baseline sessions had few hold lengths. No
+    observation since Nov 1 moves by more than 2 points.
+  - Version: curve model moved to 4.
 - **Outcome windows** after a session or block:
   - acute, days 2–7: fatigue, not adaptation; recorded but not learned from;
   - adaptation, days 8–21: fresh openers scored against the curve frozen
