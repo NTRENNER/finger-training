@@ -38,14 +38,31 @@ test("only the opening hold of set one can earn the recommendation award", () =>
   expect(run([opener, rep({ set_num: 2 })])).toEqual([]);
 });
 
+const frozenCurve = days => ({ current: { status: "ready", source_days: days } });
+
 test("the curve award reads the prediction frozen before the session", () => {
   const withCheck = (actual, current, extra = {}) => rep({ actual_time_s: 100, force_recording: { capacity_eligible: true,
-    prediction_check: { kind: "capacity", comparison: { status: "recorded", actual, current }, ...extra } } });
+    prediction_check: { kind: "capacity", models: frozenCurve(12), comparison: { status: "recorded", actual, current }, ...extra } } });
   expect(types(run([withCheck(13.7, 11)]))).toEqual(["curve:L"]);
   expect(run([withCheck(13.7, 11 * 1.2)])).toEqual([]);
   expect(run([withCheck(13.7, 13.7 / (AWARD_THRESHOLDS.curveRatio - 0.01))])).toEqual([]);
   expect(run([rep({ actual_time_s: 100, force_recording: { capacity_eligible: true,
     prediction_check: { kind: "capacity", comparison: { status: "unavailable" } } } })])).toEqual([]);
+});
+
+test("the curve award waits until the curve rests on 10 earlier days on that grip and hand", () => {
+  const opener = (days, hand = "L") => rep({ id: hand, hand, actual_time_s: 100, force_recording: { capacity_eligible: true,
+    prediction_check: { kind: "capacity", models: days == null ? {} : frozenCurve(days),
+      comparison: { status: "recorded", actual: 13.7, current: 10 } } } });
+  expect(AWARD_THRESHOLDS.curveMinDays).toBe(10);
+  expect(run([opener(9)])).toEqual([]);
+  expect(types(run([opener(10)]))).toEqual(["curve:L"]);
+  expect(run([opener(null)])).toEqual([]);
+  // Each hand is judged on its own curve.
+  expect(types(run([opener(25), opener(6, "R")]))).toEqual(["curve:L"]);
+  const [m] = sessionAwardMetrics({ reps: [opener(9)], grip: "Crusher", targetTime: 220, hands: ["L"] });
+  expect(m.curveRatio).toBeCloseTo(1.37);
+  expect(m.curveDays).toBe(9);
 });
 
 test("the recovery award needs a first hold that reached its target and a measured rest", () => {
@@ -128,7 +145,7 @@ describe("typed-in loads", () => {
   });
 
   test("the curve award reads the stored pre-session curve when no comparison was recorded", () => {
-    const model = { status: "ready", amps: [0, 2.834, 14.639], taus: [10, 30, 480], scale: 0.8 };
+    const model = { status: "ready", amps: [0, 2.834, 14.639], taus: [10, 30, 480], scale: 0.8, source_days: 40 };
     const check = { kind: "capacity", models: { current: model },
       comparison: { status: "unavailable", reason: "unmeasured_or_interrupted" } };
     const opener = typed({ date: "2026-12-07", session_id: "now", actual_time_s: 89.4,

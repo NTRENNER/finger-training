@@ -5,7 +5,8 @@
 //
 //   heaviest       — the level for this grip and zone went up (levels.js).
 //   curve          — the opening hold carried more force than the curve
-//                    frozen before the session expected for its duration.
+//                    frozen before the session expected for its duration,
+//                    once that curve rests on 10 earlier days.
 //   recommendation — the opening hold met the recommended weight and
 //                    outlasted the recommended time.
 //   last_time      — the opening hold beat the previous day's opening hold
@@ -31,6 +32,10 @@ import { predForceThreeExp } from "./threeExp.js";
 export const AWARD_THRESHOLDS = {
   // Opening-hold force ÷ force the pre-session curve gives at that duration.
   curveRatio: 1.15,
+  // Earlier training days on this grip and hand behind that curve. A grip's
+  // first days miss the curve often enough that beating it means little
+  // (owner replay Apr–Dec: ~30% of openers off by more than 20% before day 10).
+  curveMinDays: 10,
   // Opening hold: force ÷ recommended weight, and time ÷ recommended time.
   recommendationLoadRatio: 0.98,
   recommendationTimeRatio: 1.25,
@@ -122,7 +127,8 @@ export function sessionAwardMetrics({ before = [], reps = [], grip, targetTime, 
         physModel: buildPhysModel(before, hand, grip) });
       if (bundle.confidence === "measured" && Number.isFinite(bundle.gapAtTarget)) recoveryGap = bundle.gapAtTarget;
     }
-    return { hand, zone, levelBefore, levelAfter, curveRatio, recommendation, lastTime, recoveryGap };
+    const curveDays = check?.models?.current?.source_days ?? null;
+    return { hand, zone, levelBefore, levelAfter, curveRatio, curveDays, recommendation, lastTime, recoveryGap };
   });
 }
 
@@ -138,7 +144,8 @@ export function sessionAwards(input, thresholds = AWARD_THRESHOLDS) {
   const awards = [];
   for (const m of sessionAwardMetrics(input)) {
     if (m.levelAfter > m.levelBefore) awards.push({ type: "heaviest", hand: m.hand, zone: m.zone, level: m.levelAfter });
-    if (m.curveRatio != null && m.curveRatio >= thresholds.curveRatio) {
+    if (m.curveRatio != null && m.curveRatio >= thresholds.curveRatio
+      && m.curveDays >= (thresholds.curveMinDays ?? 0)) {
       awards.push({ type: "curve", hand: m.hand, ratio: m.curveRatio });
     }
     if (m.recommendation && m.recommendation.loadRatio >= thresholds.recommendationLoadRatio
