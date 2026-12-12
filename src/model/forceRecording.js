@@ -200,8 +200,12 @@ export function finalizeDeviceActivity(stats, startedAtMs, endedAtMs, interrupte
       ...(invalid ? {capacity_eligible:false} : {}) } };
 }
 
+// A typed-in opener used when a grip has no curve evidence yet. It must also
+// be capacity evidence: an opener disputed by a redo, or any rep marked
+// activity-only, left the curve and must not return as a manual estimate
+// (audit 2026-12-11).
 export function isNominalPrescriptionRep(rep) {
-  return rep?.load_provenance === 'nominal_setting' && rep.failure_valid !== false
+  return rep?.load_provenance === 'nominal_setting' && isCapacityEvidenceRep(rep)
     && !['interrupted','equipment_interruption','target_not_reached'].includes(rep.end_reason)
     && Number.isFinite(Number(rep.manual_load_kg)) && Number(rep.manual_load_kg) > 0
     && Number(rep.manual_load_kg) < 200 && rep.actual_time_s > 0

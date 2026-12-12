@@ -11,3 +11,14 @@ export function manualHistoryLoad(kg) {
 }
 
 export const isManualHistoryEntry = rep => rep?.force_recording?.entry_source === 'manual_history';
+
+// The fields a History load edit writes. The Load field means the load held:
+// measured force on a Tindeq rep, the typed-in load otherwise. A hold saved
+// with no load at all (activity only) becomes a typed-in rep once its load is
+// entered.
+export function editedRepLoad(rep, kg) {
+  if (rep.avg_force_kg > 0) return { avg_force_kg: kg };
+  if (!rep.force_recording?.load_missing) return { manual_load_kg: kg };
+  const { load_missing: _missing, capacity_eligible: _eligible, ...recording } = rep.force_recording;
+  return { manual_load_kg: kg, load_provenance: 'nominal_setting', force_recording: recording };
+}

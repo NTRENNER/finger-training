@@ -8,10 +8,9 @@ npm run audit:frozen
 
 The audit runs synthetic workouts in Jest. It uses the real planner, runner and analysis code, with local test storage, a fixed clock and no account or device. The default test suite excludes this directory.
 
-Three controls pass and three checks fail as of December 11. These checks now run in the regular suite: the manual History expectation, the sparse-history load and warm-up checks (`src/views/__tests__/SparseHistoryPlans.test.jsx`), the two comparison checks (`src/model/__tests__/measuredDomainProgress.test.js`) and the two card-versus-Start checks (`src/views/__tests__/PlanStartAgreement.test.jsx`). Expect a nonzero exit while defects remain. Several checks expose the same underlying issue. The results give no estimate of how often an athlete encounters it.
+All three controls pass and no checks fail as of December 12. The fixed checks now run in the regular suite: the manual History expectation, the sparse-history load and warm-up checks (`src/views/__tests__/SparseHistoryPlans.test.jsx`), the two comparison checks (`src/model/__tests__/measuredDomainProgress.test.js`), the two card-versus-Start checks (`src/views/__tests__/PlanStartAgreement.test.jsx`) and the activity-only checks: a warm-up built from optional sets, a first manual hold with no weight, and a disputed opener re-entering through the manual fallback (`src/views/__tests__/ActivityOnlyEvidence.test.jsx`). The results give no estimate of how often an athlete met these defects.
 
-- The controls cover manual and accepted loads, stability at nearly equal durations and same-hand comparisons.
-- The remaining checks cover a warm-up built from optional sets, a first manual hold with no weight, and a disputed opener re-entering through the manual fallback.
+The controls cover manual and accepted loads, stability at nearly equal durations and same-hand comparisons.
 
 The twofold jump check and input ceiling flag gross errors only. They cannot establish that a suggested load is appropriate. If the app later withholds a recommendation, explicitly test the withheld state and verify that Start cannot restore it. As fixes land, move the corresponding regression cases into the normal suite.
 

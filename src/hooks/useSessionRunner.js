@@ -493,6 +493,10 @@ export function useSessionRunner({
       && activityStart >= restEnd ? (activityStart - restEnd) / 1000 : null;
     const provenance = loadProvenance || (avgForce > 0 ? "measured_force"
       : manualLoadKg > 0 ? "nominal_setting" : "prescription_only");
+    // Nothing measured, nothing typed and no planned load: the hold's time is
+    // real, but no load was recorded, so it is activity only until a load is
+    // entered in History (audit 2026-12-11).
+    const loadMissing = provenance === "prescription_only" && !(weight > 0);
     const repTargetTime = currentStep?.targetTime ?? config.targetTime;
     const adaptiveTargetOutcome = mixed && config.mixedDomainPlan.adjustLoads
       ? failureValid ? displayedRepTime(adjTime, forceRecording) >= repTargetTime ? 'met' : 'missed' : 'unconfirmed'
@@ -507,6 +511,7 @@ export function useSessionRunner({
         ...mixedLoadProtocolFields(config.mixedDomainPlan.adjustLoads, mixedPrediction?.adjustment, (currentSet - 1) * 5 + currentRep + 1) },
       ...(currentSet > 1 || currentRep > 0 ? { capacity_eligible: false } : {}),
     } : { ...forceRecording };
+    if (loadMissing) Object.assign(recordedForce, { capacity_eligible: false, load_missing: true });
     recordedForce.workout_plan = { version: 1, sets: config.plannedSets,
       source: volumePlanRef.current ? 'volume_beta' : 'user_selected',
       ...(config.plannedSets > 1 ? { rest_policy: 'full_set_break' } : {}),

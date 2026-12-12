@@ -59,7 +59,7 @@ import {
   buildThreeExpPriors,
   THREE_EXP_LAMBDA_DEFAULT,
 } from "./threeExp.js";
-import { effectiveLoad, SANE_MAX_KG, isSeedArtifactRep } from "./load.js";
+import { effectiveLoad, SANE_MAX_KG, isSeedArtifactRep, isFirstSetRep } from "./load.js";
 import { computePersonalRecoveryTaus } from "./recoveryFit.js";
 import { PHYS_MODEL_DEFAULT } from "./fatigue.js";
 
@@ -158,9 +158,11 @@ function restForGrip(baseRestSec, grip, personalTaus) {
 function fitGripAmps(history, grip, nominal = false) {
   // Prefer measured capacity. Only the explicit fallback uses fresh manual
   // load anchors; it is labeled as an estimate and never enters the real fit.
+  // Optional sets (2+) are fatigued volume and never shape a fresh-state
+  // curve (isFirstSetRep; audit 2026-12-11).
   const pts = (history || [])
     .filter(r =>
-      (nominal ? isNominalPrescriptionRep(r) && !r.force_recording?.session_protocol && !isSeedArtifactRep(r) : isCapacityEvidenceRep(r)) && r.grip === grip &&
+      (nominal ? isNominalPrescriptionRep(r) && !r.force_recording?.session_protocol && !isSeedArtifactRep(r) : isCapacityEvidenceRep(r) && isFirstSetRep(r)) && r.grip === grip &&
       effectiveLoad(r) > 0 &&
       r.actual_time_s > 0
     )

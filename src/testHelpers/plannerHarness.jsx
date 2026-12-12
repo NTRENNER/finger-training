@@ -66,3 +66,10 @@ export function plan(history, { tile = /Use recommended session/, unit = 'kg' } 
   view.unmount();
   return result;
 }
+
+// Render the planner and return the live runner, for driving a workout by hand.
+export function renderPlanner(history, { unit = 'kg' } = {}) {
+  localStorage.clear();
+  const view = render(<Planner history={history} unit={unit} />);
+  return { view, runner: () => runner };
+}

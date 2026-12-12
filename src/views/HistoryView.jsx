@@ -1,4 +1,4 @@
-import { manualHistoryLoad, isManualHistoryEntry } from "../model/historyEntry.js";
+import { manualHistoryLoad, isManualHistoryEntry, editedRepLoad } from "../model/historyEntry.js";
 import { displayedRepTime, editedRepTime } from "../model/pullMeasurement.js";
 import { isPeakMeasurement, isValidPeakMeasurement } from '../model/peakTest.js';
 import { isPeakTestRep } from '../model/peakForce.js';
@@ -238,8 +238,7 @@ export function HistoryView({
     // left untouched — the program's suggestion at write time is a
     // historical fact, not something to retconned via the editor.
     if (editRepLoad !== initial.load && Number.isFinite(loadKg) && loadKg > 0) {
-      if (rep.avg_force_kg > 0) updates.avg_force_kg = loadKg;
-      else updates.manual_load_kg = loadKg;
+      Object.assign(updates, editedRepLoad(rep, loadKg));
     }
     if ((editRepHand === "L" || editRepHand === "R") && editRepHand !== rep.hand) {
       updates.hand = editRepHand;

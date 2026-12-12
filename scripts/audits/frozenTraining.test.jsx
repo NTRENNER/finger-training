@@ -1,15 +1,13 @@
 // Offline checks of intended behavior. See README.md for the opt-in command.
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { SetupView } from '../../src/views/SetupView.jsx';
 import { useSessionRunner } from '../../src/hooks/useSessionRunner.js';
 import { ZONE6, ZONE_REF_T } from '../../src/model/zones.js';
 import { buildThreeExpPriors } from '../../src/model/threeExp.js';
-import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
+import { buildFreshLoadMap } from '../../src/model/prescription.js';
 import { curveFitReps, effectiveLoad, trendForceKg } from '../../src/model/load.js';
-import { generateWarmupProtocol } from '../../src/model/warmup.js';
 import { buildMeasuredDomainProgress } from '../../src/model/measuredDomainProgress.js';
-import { includeRedoAttempts } from '../../src/model/repRedo.js';
 
 jest.mock('../../src/views/BodyWeightEntry.jsx', () => ({ BwPrompt: () => null }));
 jest.mock('../../src/lib/supabase.js', () => ({ supabase: null }));
@@ -79,7 +77,6 @@ function plan(history, tile = /Use recommended session/) {
   return result;
 }
 
-const crusherWarmup = history => generateWarmupProtocol({ history, bodyWeightKg: 70 }).steps || [];
 const powerComparison = rows => buildMeasuredDomainProgress(rows, { grip: 'Micro' })
   .domains.find(d => d.key === 'power').comparison;
 
@@ -106,39 +103,9 @@ describe('Controls', () => {
   });
 });
 
-describe('Sparse histories', () => {
-  // The 0.1 s, twofold-boundary and four-opener checks moved to
-  // src/views/__tests__/SparseHistoryPlans.test.jsx when curve v4 fixed them.
-  test('Optional sets alone cannot supply a fresh warm-up curve', () => {
-    const history = workout(10, 'Crusher', 45, [85, 90], [16, 15]).map(r => ({ ...r, set_num: 2 }));
-    expect(crusherWarmup(history).some(step => step.targetLoadKg > 0)).toBe(false);
-  });
-});
-
-describe('Workout and data integrity', () => {
-  // The two card-versus-Start checks moved to
-  // src/views/__tests__/PlanStartAgreement.test.jsx when Start began running the shown loads.
-
-  test('A first manual hold with no weight cannot become valid zero-load prescription evidence', () => {
-    render(<Planner history={[]} />);
-    fireEvent.click(button(/^Micro,/));
-    const start = button(/Start Session/);
-    if (start.disabled) return;
-    fireEvent.click(start);
-    act(() => runner.chooseOffset(false));
-    act(() => runner.handleRepDone({ actualTime: 35 }));
-    const row = runner.sessionReps[0];
-    expect(Boolean(row && row.load_provenance === 'prescription_only' && row.failure_valid
-      && row.force_recording?.capacity_eligible !== false && !effectiveLoad(row))).toBe(false);
-  });
-
-  test('A disputed opener excluded from the curve cannot re-enter through manual fallback', () => {
-    const redo = includeRedoAttempts({}, [{ actualTime: 40, manualLoadKg: 20 }], true);
-    const row = { ...pair(10, 45, 20)[0], actual_time_s: 23, force_recording: redo.forceRecording };
-    expect(curveFitReps([row])).toHaveLength(0);
-    expect(prescription([row], 'L', 'Micro', 45)).toBeNull();
-  });
-});
+// The sparse-history, card-versus-Start and activity-only checks moved to the
+// regular suite as they were fixed: src/views/__tests__/SparseHistoryPlans.test.jsx,
+// PlanStartAgreement.test.jsx and ActivityOnlyEvidence.test.jsx.
 
 // The opposite-hand and interrupted-opener comparison checks moved to
 // src/model/__tests__/measuredDomainProgress.test.js when they were fixed.
