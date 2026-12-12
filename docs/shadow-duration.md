@@ -1,0 +1,49 @@
+# Offline duration study 1
+
+This protocol is exploratory. It has no browser import, database connection, training effect or influence on the frozen pilot. Use recorded local dates, separate accounts before fitting and give each athlete-day equal weight. Historical exports can contain edits and incomplete early histories. A first recorded day may be well into training. Never count replay toward prospective confirmation.
+
+## Hypotheses and rejection rules, set before scoring
+
+1. In an athlete’s regular measured openers, having three or more earlier same-hand, same-grip days within a factor of 1.25 of the planned band’s reference duration in the preceding 90 days predicts smaller v4 errors. Compare with other openers that also have at least three recent training days for that hand and grip. Record the source of nearby evidence. The thresholds are research choices, not a confidence scale.
+2. Compare the nearby day count with the simpler recent day count. Within athlete, grip, hand and planned band, compare distinct days when exactly one miss exceeded 20% absolute force error. How often does the smaller count identify the larger miss? Award half credit for ties, then weight each comparable stratum equally. Pairs share observations. Never interpret their count as a sample of independent trials. If nearby counts do not rank misses better, or the supported group lacks lower average error, do not adopt this rule. With fewer than three athletes contributing comparable pairs, report the test as inconclusive regardless of direction.
+3. Does allowing the grip prior to adapt add value? Compare v4 against the least-squares scaled population shape at the grip step only. Preserve the athlete’s hand fit, amplitude anchor and all upstream measurement rules. Compare raw curves before prescription safeguards. A lower mean absolute percentage force error is required, with no worse 90th percentile and no loss of coverage. Check individual duration bands for harm above one percentage point whenever an athlete has at least 20 scored days. Mixed results keep v4. No release decision from this study.
+
+## Population and measures
+
+Use the first opening hold of the first session for that grip and hand on a date. Determine session order before quality or set filters. Require ordinary measured efforts to failure with a complete signal, an eligible interval and a planned duration of at least 12 seconds. Analyze older measurements with missing failure documentation separately. Prior fitting retains eligible manual and accepted settings. Never treat them as measured force. Separate zero, one, two to four, and five or more prior days. Count unavailable forecasts, including first attempts. Keep planned and observed zones distinct.
+
+For every paired hold read both frozen curves at the observed duration on the stored curve’s recording basis. Add acquisition time only when needed and documented. Calculate absolute percentage error relative to measured average force. Average within each athlete-day, then across days. For the 90th percentile give each opener an equal share of its day’s weight. Also report signed and absolute kg error, and the share over 20%. An early valid miss counts. Report absolute seconds separately at a recorded planned load within 10% of measured force, only when both curves cross that load within 1–600 seconds. A historical target is a proxy for the plan. Timing is never inferred from the measured weight.
+
+A forward-looking confirmation would need at least four weeks and 20 fresh openers per athlete, whichever is later, with forecasts recorded in advance (see Advance forecasts). Require further independent evidence before reviewing any change. A forecast scored against one hold cannot establish causality or tell us how long the athlete would have held another weight.
+
+## Running the scripts
+
+Use the repository’s Node 22.19 runtime. No new dependencies. The commands below assume the repository root and a private JSON export in the ignored scripts/data directory. Use an array of rep rows or an object containing a reps array. Run with the athlete’s recorded local calendar. The retrospective command takes a labelled export with a user_id on each rep. Use --single-athlete only after confirming that a file without identifiers belongs to one person.
+
+```sh
+npm run test:shadow
+node --no-warnings scripts/shadow/cli.mjs replay scripts/data/pool.json
+node --no-warnings scripts/shadow/cli.mjs replay scripts/data/one.json --single-athlete
+node --no-warnings scripts/shadow/cli.mjs stability scripts/data/pool.json 2026-12-12
+```
+
+Always check the input dates and time zone before running. A missing curve is reported as uncovered. Earlier sessions still establish order if work was interrupted or only a later set remains. Historical plans use prescribed_load_kg when available. Typed nominal times are a separate descriptive check at the entered setting. Small and empty cells can appear in local output. Share only aggregate findings, never the input or detailed JSON.
+
+The stability command uses the last available history strictly before its date argument. For each available grip and hand it refits v4 after dropping each training day separately, keeping the last usable day while dropping each earlier day, and adding 0.1 s to one eligible opener at a time. Each curve contributes its largest comparable absolute change per duration. Summaries report median and maximum across curves. Track vanished curves and changes of recording basis separately. This is sensitivity of raw force estimates. Actual bounded loads, warm-ups and individual training outcomes are outside this calculation.
+
+## Advance forecasts
+
+This version scores history only. A forward-looking test needs both curves recorded before each workout and scored afterwards against untouched outcomes. A manual daily lock tool was drafted alongside this study and left out: it needed an export and a lock before every training day, and any later app commit or History edit voided earlier locks.
+
+## First historical run, December 12, 2026
+
+Based on v4 at 7f3636c and the rules above. The read-only extract covers six accounts through December 11, with identifiers replaced before analysis. Of 207 verified eligible openers, 196 had both curves, from five athletes over 59 athlete-days. Eleven had no prior training day for that grip and hand. The 126 paired legacy observations and eight manual timing checks were analyzed separately. The eligibility rules and day weighting differ from the earlier 423-opener roadmap comparison.
+
+| Measure | v4 | Fixed grip shape |
+|---|---:|---:|
+| Mean absolute percentage force error | 21.28% | 25.60% |
+| 90th percentile | 38.88% | 42.93% |
+| Absolute force error | 3.01 kg | 3.73 kg |
+| Mean absolute time error at comparable recorded loads, 161 holds | 51.19 s | 57.59 s |
+
+Three athletes contributed 27 comparable strata. Counting recent nearby days identified the larger miss 53.36% of the time, compared with 59.82% for all recent days. Neither measure is validated. The predeclared support rule failed. In an exploratory check omitting each contributing athlete in turn, v4’s mean advantage ranged from 1.79 to 6.81 percentage points. The unadjusted advantage of nearby practice reversed in one omission. Keep v4 unchanged. Test whether dependence on the latest day predicts future errors, with a separate protocol and untouched outcomes.

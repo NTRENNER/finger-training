@@ -1,0 +1,34 @@
+#!/usr/bin/env node
+// Do not echo private JSON, accounts, filesystem paths or error fragments.
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { observe, partition } from './study.mjs';
+import { stability } from './stability.mjs';
+import { report } from './report.mjs';
+
+const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] | stability EXPORT YYYY-MM-DD';
+
+function main([action, file, ...args]) {
+  if (!file || !['replay','stability'].includes(action)) throw Error(usage);
+  const input = JSON.parse(readFileSync(file,'utf8'));
+  const rows = Array.isArray(input) ? input : input?.reps;
+  if (!Array.isArray(rows) || !rows.length) throw Error(usage);
+  if (action === 'replay') {
+    if (!args.length && rows.every(r => r?.user_id != null)) return report(observe(rows));
+    if (args.length === 1 && args[0] === '--single-athlete' && partition(rows).length === 1) return report(observe(rows));
+    throw Error(usage);
+  }
+  if (action === 'stability' && args.length === 1 && rows.every(r => r?.user_id != null)) {
+    return stability(rows,args[0]);
+  }
+  throw Error(usage);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log(JSON.stringify(main(process.argv.slice(2)),null,2));
+  } catch (e) {
+    console.error('Could not complete offline study. Check the export, athletes and dates.\n'+usage);
+    process.exitCode = 1;
+  }
+}

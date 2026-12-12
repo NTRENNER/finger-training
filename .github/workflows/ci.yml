@@ -19,6 +19,7 @@ jobs:
       - run: npm test -- --watchAll=false --runInBand
         env:
           CI: true
+      - run: npm run test:shadow
       - run: npm run build
         env:
           CI: true

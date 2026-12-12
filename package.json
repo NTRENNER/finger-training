@@ -29,6 +29,7 @@
     "audit:curve-input": "node --no-warnings scripts/audit-curve-input.mjs",
     "audit:frozen": "jest --runInBand --roots scripts/audits --testMatch '**/frozenTraining.test.jsx'",
     "test:watch": "jest --watch",
+    "test:shadow": "node --no-warnings --test scripts/shadow/*.test.mjs",
     "pilot:analysis": "node --no-warnings scripts/pilot-analysis.mjs"
   },
   "devDependencies": {
