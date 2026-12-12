@@ -8,7 +8,6 @@ import { buildThreeExpPriors } from '../../src/model/threeExp.js';
 import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
 import { curveFitReps, effectiveLoad, trendForceKg } from '../../src/model/load.js';
 import { generateWarmupProtocol } from '../../src/model/warmup.js';
-import { peakMeasurementRecord } from '../../src/model/peakTest.js';
 import { buildMeasuredDomainProgress } from '../../src/model/measuredDomainProgress.js';
 import { includeRedoAttempts } from '../../src/model/repRedo.js';
 
@@ -117,21 +116,8 @@ describe('Sparse histories', () => {
 });
 
 describe('Workout and data integrity', () => {
-  test('A selected Endurance tile and Start agree after a Peak Test', () => {
-    const peaks = [0, 1, 2].flatMap(round => hands.map(hand => peakMeasurementRecord({
-      stats: { actualTime: 3, avgForce: 25, peakForce: 30, failureValid: true }, hand, round,
-      grip: 'Micro', sessionId: 'warmup-peak', date: day(10), startedAt: day(10) + 'T12:00:00Z',
-      firstHand: 'L', source: 'warmup',
-    })));
-    const { preview, start, seconds } = plan([...pair(8, 45, 18, true), ...peaks], /Train Endurance at 220 seconds/);
-    expect(seconds).toBe(220);
-    expect(start).toEqual(preview);
-  });
-
-  test('The new-zone recommendation and Start agree without a fatigue adjustment', () => {
-    const { preview, start } = plan([...pair(6, 115, 12), ...pair(7, 160, 10), ...pair(9, 220, 8)]);
-    expect(start).toEqual(preview);
-  });
+  // The two card-versus-Start checks moved to
+  // src/views/__tests__/PlanStartAgreement.test.jsx when Start began running the shown loads.
 
   test('A first manual hold with no weight cannot become valid zero-load prescription evidence', () => {
     render(<Planner history={[]} />);

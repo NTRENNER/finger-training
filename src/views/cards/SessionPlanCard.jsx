@@ -92,6 +92,23 @@ const FOCUS_LABEL = {
   endurance: "Endurance",
 };
 
+// The weight the workout screen shows for a planned load: suggestWeight(v, 0)
+// in useSessionRunner, i.e. 0.1 kg. Showing the same number here keeps the
+// card and the workout identical in either unit.
+const workoutKg = v => (v == null ? null : Math.round(v * 10) / 10);
+
+// The hands with a usable shown load, or null when none has one. The runner
+// computes its own load only for a hand the card had nothing for.
+function shownLoads(byHand) {
+  if (!byHand) return null;
+  const out = {};
+  for (const h of ["L", "R"]) {
+    const v = Number(byHand[h]);
+    if (Number.isFinite(v) && v > 0) out[h] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function SessionPlanCard({
   history, grip, freshMap, threeExpPriors, activities = [],
   GOAL_CONFIG, unit, hand = "Both",
@@ -133,12 +150,19 @@ export function SessionPlanCard({
   // personalGains opts ("intentionally not consumed" — see
   // model/coaching.js). We still pass cooked through for future
   // engine consumption but the recommendation today is fatigue-blind.
+  // overload: false. The engine's +2.5% short-end nudge never reached a
+  // workout: Start recomputed the bare curve until Dec 2026, so the card
+  // showed up to 2.5% more than was run, and more than the same zone's tile.
+  // Start now runs the card's loads, so the card shows the curve load that
+  // has always been trained. Turning the nudge on would be a prescription
+  // change (docs/model-roadmap.md), not a display fix.
   const engineRec = useMemo(
     () => grip
       ? coachingRecommendationContinuous(history, grip, {
           freshMap, threeExpPriors, activities,
           perceivedFatigue: cooked || 0,
           climbingFocus,
+          overload: false,
         })
       : null,
     [history, grip, freshMap, threeExpPriors, activities, cooked, climbingFocus]
@@ -258,18 +282,17 @@ export function SessionPlanCard({
       const pL = prescription(history, "L", grip, T, { freshMap, threeExpPriors });
       const pR = prescription(history, "R", grip, T, { freshMap, threeExpPriors });
       const useLowerProbe = rec?.coldStartStage === "lower" && key === "endurance";
+      // base: the tile's loads before today's fatigue multiplier, which is
+      // what Start receives if this tile is picked (the runner applies it).
+      const baseFor = (hand, p) => deferredReason
+        ? null
+        : useLowerProbe ? (rec.loadByHand?.[hand] ?? null) : (p?.value ?? null);
+      const base = { L: baseFor("L", pL), R: baseFor("R", pR) };
       return {
         key, label: cfg.label, emoji: cfg.emoji, color: cfg.color, T,
-        L: deferredReason
-          ? null
-          : useLowerProbe
-            ? (rec.loadByHand?.L != null ? rec.loadByHand.L * fatigueMod : null)
-            : (pL?.value != null ? pL.value * fatigueMod : null),
-        R: deferredReason
-          ? null
-          : useLowerProbe
-            ? (rec.loadByHand?.R != null ? rec.loadByHand.R * fatigueMod : null)
-            : (pR?.value != null ? pR.value * fatigueMod : null),
+        L: base.L != null ? workoutKg(base.L * fatigueMod) : null,
+        R: base.R != null ? workoutKg(base.R * fatigueMod) : null,
+        base,
         fatigueMod,
         deferredReason,
         // Preserve the explanation when the model applies a load floor.
@@ -294,20 +317,17 @@ export function SessionPlanCard({
       prescription(history, h, grip, ladderT, { freshMap, threeExpPriors })?.value ?? null]));
     const loads = resolveDensityLadderLoads(domainLadder, curveLoads);
     return { ...row, T: ladderT, reps: domainLadder.reps, ladder: domainLadder, resolvedLoads: loads,
-      L: loads?.L != null ? loads.L * loadMultiplier : row.L,
-      R: loads?.R != null ? loads.R * loadMultiplier : row.R };
+      L: loads?.L != null ? workoutKg(loads.L * loadMultiplier) : row.L,
+      R: loads?.R != null ? workoutKg(loads.R * loadMultiplier) : row.R,
+      base: { L: loads?.L ?? row.base.L, R: loads?.R ?? row.base.R } };
   }), n => fmtW(n, unit)), [curveRows, rec, history, grip, expectedHands, freshMap, threeExpPriors, loadMultiplier, unit]);
 
   const mixedPlan = useMemo(() => {
     if (rec?.boundaryProbe) return null;
     const opening = mixedOpening || recommendedMixedDomainZone(recommendedZone);
-    const freshRows = curveRows?.map(row => ({
-      ...row,
-      L: row.L == null ? null : row.L / loadMultiplier,
-      R: row.R == null ? null : row.R / loadMultiplier,
-    }));
+    const freshRows = curveRows?.map(row => ({ ...row, L: row.base.L, R: row.base.R }));
     return makeMixedDomainPlan(freshRows, opening, expectedHands);
-  }, [curveRows, mixedOpening, expectedHands, recommendedZone, loadMultiplier, rec]);
+  }, [curveRows, mixedOpening, expectedHands, recommendedZone, rec]);
 
   const readinessDate = today();
   const betaAccess = useMemo(
@@ -520,6 +540,14 @@ export function SessionPlanCard({
     if (!activeZone || !activeT) return;
     const boundaryLoads = rec?.boundaryProbe && !isOverridden ? rec.loadByHand : null;
     const planLadder = !isPeakTest && ladder ? ladder : null;
+    // Start runs the loads shown for this selection, never a fresh
+    // prescription() call. Recomputing there ran a cold-start probe picked
+    // by its tile at the extrapolation floor, and ran anything the engine
+    // loads differently from the bare curve (its overload step, peak cap,
+    // manual-load estimate) at another weight than shown (audit 2026-12-11).
+    // The runner applies today's fatigue multiplier itself.
+    const shown = isPeakTest || planLadder ? null : isOverridden ? activeRow?.base : rec?.loadByHand;
+    const plannedLoads = shownLoads(shown);
     onApplyPlan?.({
       mixedDomainPlan: null,
       volumePlan: volumeEnabled ? activeVolumePlan : null,
@@ -530,21 +558,17 @@ export function SessionPlanCard({
       repsPerSet: reps,
       restTime: rest,
       ladderLoadByHand: planLadder ? ladderPlanLoadByHand : null,
-      // Boundary probes must run at the exact load displayed above.
-      // Otherwise startSession would call prescription() again and the
-      // conservative lower-bound probe would silently revert to the old
-      // sparse-curve extrapolation.
-      plannedLoadByHand: boundaryLoads,
+      plannedLoadByHand: plannedLoads,
       decision: decisionFor(
         isPeakTest ? "peak_test" : planLadder ? "ladder" : boundaryLoads ? "boundary_probe" : "curve",
         { zone: activeZone, t_s: activeT, reps, rest_s: rest, sets: plannedSets, peak_test: !!isPeakTest,
           volume: !!(volumeEnabled && activeVolumePlan),
-          load_by_hand: planLadder ? ladderPlanLoadByHand : boundaryLoads },
+          load_by_hand: planLadder ? ladderPlanLoadByHand : plannedLoads },
         planLadder),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    activeZone, activeT, reps, rest, ladder, ladderPlanLoadByHand,
+    activeZone, activeT, reps, rest, ladder, ladderPlanLoadByHand, activeRow?.base,
     rec, isOverridden, isPeakTest, mixedEnabled, mixedPlan,
     volumeEnabled, activeVolumePlan, plannedSets,
   ]);
@@ -589,7 +613,7 @@ export function SessionPlanCard({
     const lMult = loadMultiplier;
     const loadStr = ["L", "R"]
       .filter(h => ladderPlanLoadByHand?.[h] != null)
-      .map(h => `${h} ${fmtW(ladderPlanLoadByHand[h] * lMult, unit)}`)
+      .map(h => `${h} ${fmtW(workoutKg(ladderPlanLoadByHand[h] * lMult), unit)}`)
       .join(" / ");
     const notes = [];
     if (Object.keys(lb.boundedByHand || {}).length) {
@@ -875,14 +899,14 @@ export function SessionPlanCard({
         const recT = recLadder?.T ?? rec.T;
         let recLoadKg, recL, recR;
         if (recLadder && recommendedLoads) {
-          recL = recommendedLoads.L != null ? recommendedLoads.L * recMult : null;
-          recR = recommendedLoads.R != null ? recommendedLoads.R * recMult : null;
+          recL = recommendedLoads.L != null ? workoutKg(recommendedLoads.L * recMult) : null;
+          recR = recommendedLoads.R != null ? workoutKg(recommendedLoads.R * recMult) : null;
           const vals = [recL, recR].filter(v => v != null);
           recLoadKg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
         } else {
-          recLoadKg = rec.loadKg != null ? rec.loadKg * recMult : rec.loadKg;
-          recL = rec.loadByHand?.L != null ? rec.loadByHand.L * recMult : null;
-          recR = rec.loadByHand?.R != null ? rec.loadByHand.R * recMult : null;
+          recLoadKg = rec.loadKg != null ? workoutKg(rec.loadKg * recMult) : rec.loadKg;
+          recL = rec.loadByHand?.L != null ? workoutKg(rec.loadByHand.L * recMult) : null;
+          recR = rec.loadByHand?.R != null ? workoutKg(rec.loadByHand.R * recMult) : null;
         }
         const recScalePct = recMult < 0.999 ? Math.round((1 - recMult) * 100) : 0;
         // Recommended is the primary "tile" — clickable like the small

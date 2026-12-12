@@ -2,24 +2,13 @@
 // clusters of hold lengths used to give the grip prior a tie-break, so 0.1 s
 // on one opener could swing a load by an order of magnitude. Curve v4 shrinks
 // the grip prior slightly toward the population shape (threeExp.js).
-import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { SetupView } from '../SetupView.jsx';
-import { useSessionRunner } from '../../hooks/useSessionRunner.js';
-import { ZONE6, ZONE_REF_T } from '../../model/zones.js';
-import { buildThreeExpPriors } from '../../model/threeExp.js';
-import { buildFreshLoadMap } from '../../model/prescription.js';
 import { SANE_MAX_KG } from '../../model/load.js';
 import { generateWarmupProtocol } from '../../model/warmup.js';
+import { plan, workout } from '../../testHelpers/plannerHarness.jsx';
 
 jest.mock('../BodyWeightEntry.jsx', () => ({ BwPrompt: () => null }));
 jest.mock('../../lib/supabase.js', () => ({ supabase: null }));
 jest.mock('../../lib/workoutSync.js', () => ({ syncWorkoutSessions: async () => {} }));
-
-const day = n => '2026-12-' + String(n).padStart(2, '0');
-const grips = ['Crusher', 'Micro', 'Prime'];
-const goals = Object.fromEntries(ZONE6.map(z => [z.key, { ...z, refTime: ZONE_REF_T[z.key] }]));
-const button = name => screen.getByRole('button', { name });
 
 beforeAll(() => {
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -32,44 +21,6 @@ beforeEach(() => {
   jest.useFakeTimers().setSystemTime(new Date(2026, 11, 11, 10));
 });
 afterEach(() => jest.useRealTimers());
-
-// Both hands' sessions with a typed-in load and no prior plan: openers, then
-// later reps at the same load.
-function workout(d, grip, goal, openers, loads, count = 4) {
-  return ['L', 'R'].flatMap((hand, i) => [openers[i], 60, 48, 34, 25].slice(0, count).map((duration, j) => ({
-    id: `rep-${d}${hand}-${j}`, grip, hand, date: day(d), session_id: 's' + d,
-    session_started_at: day(d) + 'T10:00:00Z', set_num: 1, rep_num: j + 1, rest_s: 20,
-    actual_time_s: duration, target_duration: goal, prescribed_load_kg: 0, weight_kg: 0,
-    manual_load_kg: loads[i], avg_force_kg: null, peak_force_kg: null, failure_valid: true,
-    load_provenance: 'nominal_setting', end_reason: 'muscular_failure',
-  })));
-}
-
-let runner;
-function Planner({ history }) {
-  const freshMap = React.useMemo(() => buildFreshLoadMap(history), [history]);
-  const threeExpPriors = React.useMemo(() => buildThreeExpPriors(history), [history]);
-  runner = useSessionRunner({ history, freshMap, threeExpPriors, addReps: jest.fn(), tindeqConnected: false });
-  return runner.phase === 'idle' ? <SetupView history={history} freshMap={freshMap}
-    config={runner.config} setConfig={runner.setConfig} onStart={runner.startSession}
-    GRIP_PRESETS={grips} GOAL_CONFIG={goals} unit="kg" /> : null;
-}
-
-// The recommended tile's loads as shown, and the loads Start hands the runner.
-function plan(history) {
-  localStorage.clear();
-  const view = render(<Planner history={history} />);
-  fireEvent.click(button(/^Micro,/));
-  const selection = button(/Use recommended session/);
-  const match = selection.textContent.match(/L\s*([\d.]+)\s*·?\s*R\s*([\d.]+)/);
-  expect(match).not.toBeNull();
-  const preview = { L: Number(match[1]), R: Number(match[2]) };
-  fireEvent.click(selection);
-  fireEvent.click(button(/Start Session/));
-  const result = { preview, start: runner.refWeights, seconds: runner.config.targetTime };
-  view.unmount();
-  return result;
-}
 
 const crusherWarmup = history => generateWarmupProtocol({ history, bodyWeightKg: 70 }).steps || [];
 
