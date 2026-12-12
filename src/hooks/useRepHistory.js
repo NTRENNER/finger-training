@@ -1,4 +1,7 @@
-import { enqueueRepSlotDeletions, flushRepSlotDeletions, pendingRepSlotDeletions } from '../lib/repSlotDeletionQueue.js';
+import {
+  enqueueRepSlotDeletions, flushRepSlotDeletions, pendingRepSlotDeletions,
+  rememberDeletedRepSlots, nextRepInSet,
+} from '../lib/repSlotDeletionQueue.js';
 import { markWorkoutPending, syncWorkoutSessions } from '../lib/workoutSync.js';
 import { persistHistory } from '../lib/historyPersistence.js';
 // ─────────────────────────────────────────────────────────────
@@ -53,7 +56,7 @@ import { isPotentiationMeasurement } from "../model/potentiationRfd.js";
 // composite key for reps that pre-date the cloud roundtrip
 // (offline-only sessions, manually added rows, etc.).
 const repMatchKey = (r) =>
-  r.id ? `id:${r.id}` : `${r.session_id || r.date}|${r.set_num}|${r.rep_num}`;
+  r.id ? `id:${r.id}` : repSlotKey(r);
 
 // Composite identity used by reconcile to dedup local-no-id reps
 // against cloud rows. The reconcile dedup keys both sides off of
@@ -240,6 +243,7 @@ export function useRepHistory({
         fetchSessionTombstoneIds(),
       ]);
       if (cancelled) return;
+      rememberDeletedRepSlots(cloudSlots);
       const idSet      = new Set(cloudIds      || []);
       const slotSet    = new Set(cloudSlots    || []);
       const sessionSet = new Set(cloudSessions || []);
@@ -285,10 +289,6 @@ export function useRepHistory({
   // Automatic and manual refresh use the same reconciliation. A newer
   // request, local edit, or account change invalidates older responses before
   // UI writes. A cloud snapshot must never overwrite work saved during IO.
-  // Slot tombstones last seen in the cloud. A rep must never be placed in
-  // one of these slots: the server refuses the insert and the next sync
-  // drops the local copy.
-  const cloudSlotTombstones = useRef(new Set());
   const refreshGeneration = useRef(0);
   const refreshesInFlight = useRef(0);
   const resyncTimer = useRef(null);
@@ -351,7 +351,7 @@ export function useRepHistory({
       fetchSessionTombstoneIds(),
     ]);
     if (cancelled()) return false;
-    if (cloudSlotKeys) cloudSlotTombstones.current = new Set(cloudSlotKeys);
+    rememberDeletedRepSlots(cloudSlotKeys);
     const slotTombSet    = new Set([...(cloudSlotKeys || []), ...pendingRepSlotDeletions().map(repSlotKey)]);
     const sessionTombSet = new Set(cloudSessionIds  || []);
 
@@ -628,18 +628,9 @@ export function useRepHistory({
     const movingHand =
       (updates.hand === "L" || updates.hand === "R") && updates.hand !== rep.hand;
     if (movingHand) {
-      const sessKey = rep.session_id || rep.date;
-      const setNum = rep.set_num ?? 1;
-      let nextRepNum = 1 + (history || []).reduce((m, r) =>
-        ((r.session_id || r.date) === sessKey && (r.set_num ?? 1) === setNum
-          && r.hand === updates.hand)
-          ? Math.max(m, r.rep_num || 0) : m, 0);
-      // Skip slots that were deleted before. Moving a rep away and back
-      // would otherwise land it in the slot its own first move tombstoned.
-      const deadSlots = new Set([...cloudSlotTombstones.current, ...pendingRepSlotDeletions().map(repSlotKey)]);
-      const slotAt = n => repSlotKey({ ...rep, set_num: setNum, rep_num: n, hand: updates.hand });
-      while (deadSlots.has(slotAt(nextRepNum))) nextRepNum++;
-      const moved = { ...rep, ...updates, id: genRepId(), set_num: setNum, rep_num: nextRepNum };
+      const setNum = Number(rep.set_num || 1);
+      const { repNum } = nextRepInSet(history, { ...rep, set_num: setNum, hand: updates.hand });
+      const moved = { ...rep, ...updates, id: genRepId(), set_num: setNum, rep_num: repNum };
       await deleteRep(rep);   // id + slot tombstone the vacated (…, old hand)
       addReps([moved]);       // fresh id + slot at (…, new hand)
       return;

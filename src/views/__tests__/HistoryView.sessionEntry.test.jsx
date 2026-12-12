@@ -61,6 +61,7 @@ test("Add rep numbers the new rep within its hand, even under a hand filter", ()
 
   expect(onAddRep).toHaveBeenCalledWith(expect.objectContaining({
     hand: "R", set_num: 1, rep_num: 2, manual_load_kg: 13, load_provenance: "nominal_setting",
+    force_recording: { entry_source: "manual_history" },
   }));
 });
 

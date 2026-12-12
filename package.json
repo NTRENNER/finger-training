@@ -26,6 +26,8 @@
     "evaluate:adaptive": "node --no-warnings scripts/evaluate-adaptive.mjs",
     "evaluate:windows": "node --no-warnings scripts/evaluate-windows.mjs",
     "audit:recommendations": "node --no-warnings scripts/audit-recommendations.mjs",
+    "audit:curve-input": "node --no-warnings scripts/audit-curve-input.mjs",
+    "audit:frozen": "jest --runInBand --roots scripts/audits --testMatch '**/frozenTraining.test.jsx'",
     "test:watch": "jest --watch",
     "pilot:analysis": "node --no-warnings scripts/pilot-analysis.mjs"
   },

@@ -12,10 +12,12 @@ import { isPotentiationMeasurement } from './potentiationRfd.js';
 import { sessionFatigueDetail } from './climbingFatigue.js';
 import { comparableCapacityHistory, isCapacityEvidenceRep } from './forceRecording.js';
 import { MAX_STRENGTH_MAX, zoneOf } from './zones.js';
+import { pilotBlockComparison } from './pilotBlockComparison.js';
 import { EMPHASIS_PILOTS } from './emphasisPilot.js';
 
 // v2 (2026-11-30): adds the post-pilot opener-rule check; standard results unchanged.
-export const PILOT_ANALYSIS_VERSION = 2;
+// v3: inclusive as-of cutoff and a separately labeled block comparison.
+export const PILOT_ANALYSIS_VERSION = 3;
 // Opener rules agreed for after the pilot (docs/model-roadmap.md). Reported
 // beside the standard results as a check; the app does not use them.
 //   A later session on the same grip and hand counts as fresh when it starts
@@ -82,7 +84,7 @@ export function frozenYardstick(reps, cutoff) {
         balanced_kg: r3(computeBalancedCurveScore(amps)) };
     }
   }
-  return { version: PILOT_ANALYSIS_VERSION, curve_version: CURVE_MODEL_VERSION, cutoff, curves };
+  return { version: PILOT_ANALYSIS_VERSION, protocol_curve_version: 1, curve_version: CURVE_MODEL_VERSION, cutoff, curves };
 }
 
 // Every fresh opener scored against the yardstick: the load held as a
@@ -368,11 +370,19 @@ export function backgroundComparison(weeks, blocks) {
 // The full report for one athlete.
 export function pilotReport({ reps = [], activities = [], workouts = [] }, { pilot = EMPHASIS_PILOTS['emphasis-2026-11'],
   asOf = null } = {}) {
+  if (asOf != null && (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || !Number.isFinite(Date.parse(asOf))
+    || addDays(asOf, 0) !== asOf)) throw new Error('Invalid as-of date. Use YYYY-MM-DD.');
+  if (asOf) {
+    const recorded = row => row?.date && row.date <= asOf;
+    reps = reps.filter(recorded);
+    activities = activities.filter(recorded);
+    workouts = workouts.filter(recorded);
+  }
   const windows = pilotWindows(pilot);
   const cutoff = pilot.blocks[0].start;
   const yardstick = frozenYardstick(reps, cutoff);
   const residuals = openerResiduals(reps, yardstick, { activities });
-  const last = asOf || [...reps.map(r => r.date), ...activities.map(a => a.date)].filter(Boolean).sort().at(-1) || cutoff;
+  const last = asOf || [...reps, ...activities, ...workouts].map(r => r.date).filter(Boolean).sort().at(-1) || cutoff;
   const blocks = windows.filter(w => w.id.startsWith('block-'));
   const weeks = weeklyBackground(reps, activities, workouts, { start: COVERAGE_START, end: last });
   // The same outcomes with the post-pilot opener rules, against the same
@@ -386,6 +396,8 @@ export function pilotReport({ reps = [], activities = [], workouts = [] }, { pil
     peaks: peakChanges(reps, windows),
     fixed_load: fixedLoadRepeats(reps, windows),
     balanced: balancedScores(reps, yardstick, windows),
+    block_comparison: pilotBlockComparison({ training: reps.filter(isTrainingHold), reps, yardstick, blocks,
+      grips: pilot.grips ?? Object.keys(yardstick.curves), asOf: last }),
     exposure: trainingExposure(reps, windows),
     background: { weeks, comparison: backgroundComparison(weeks, blocks) },
     opener_rule_check: {

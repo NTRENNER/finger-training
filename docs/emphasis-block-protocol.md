@@ -314,6 +314,57 @@ decide whether to run the reverse pair and to invite others.
   yardstick, and every changed point is listed. The pilot's own measurement
   is unchanged.
 
+### 2026-12-11 · Offline reporting clarification, analysis v3
+
+The analysis code called the openers-only level relative to the original
+pre-pilot yardstick a change. That level can stay positive across several
+blocks even when the athlete has stopped improving. The existing JSON
+`balanced` values retain their meaning and the report now names the
+reference explicitly. The separate peak and duration trends remain intact.
+The report distinguishes the protocol curve version from the version of the
+code used to recompute the yardstick. Confirm the fitted values against the
+archived v1 analysis on the same export before interpreting them.
+
+The original primary outcome describes the start curve and Peak Tests but
+leaves their exact combination unspecified. **No primary endpoint has been
+redefined.** The following offline comparison is exploratory. It records
+those choices explicitly while the pilot is underway. It was developed
+after block B and must be labeled that way in any later write-up.
+
+- `block_comparison` version 1 estimates the starting level from the
+  immediately preceding 28 days. It compares that estimate with the fit
+  across the closed block. It estimates a difference between periods.
+  The result does not measure instantaneous day-one to day-28 growth.
+  Withholding open blocks prevents comparison of an incomplete window
+  with a full one. The coverage reference windows retain their existing
+  analysis only.
+- Both windows use the same frozen per-hand prior, three-exponential fit,
+  shrinkage of 100 divided by point count, and balanced six-duration score.
+  Require two opening days per window on comparable recording intervals,
+  a yardstick, and the same grip and hand. Report each grip separately.
+  Combine available paired hands by geometric mean with equal weight,
+  identifying the hands included for each estimate. Check that hands match
+  before comparing estimates.
+- Fit openers alone and again with Peak Tests. For the latter, take the
+  best valid v2 warm-up peak per day per grip and hand. Average the daily
+  maxima in each window and give the average one observation at the
+  model's instantaneous maximum, F(0). This keeps repeated tests from
+  increasing the weight of the peak term. Standalone and interrupted
+  tests are excluded from this check. If either window has no qualifying
+  peak, withhold the paired peak estimate. Peak rows never become timed
+  failure holds or change live evidence.
+- Day counts and exclusion reasons accompany the comparison. Differing
+  exercise durations, measurement coverage, and training loads can still
+  move a fitted score. Review the existing independent peak trends,
+  fixed-load repeats, exposure and background flags alongside it.
+- The inclusive `--as-of YYYY-MM-DD` cutoff now filters reps, activities and
+  workouts before analysis. Use the date through which collection is
+  complete. Otherwise the latest record date is used. A closed calendar
+  interval does not establish that every workout was logged.
+
+This clarification changes no training decision, stored record, prescribed
+load, progression step, measurement rule or pre-registered calendar.
+
 ## Calendar
 
 **A1 (Nathan).** All grips in the blocks: Micro (primary), Crusher and

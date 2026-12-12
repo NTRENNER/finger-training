@@ -1,3 +1,4 @@
+import { isManualHistoryEntry } from './historyEntry.js';
 import { fitContextualTrend } from './contextualTrendFit.js';
 import { trainingDayContext, ANALYSIS_ORDER_RULE } from './trainingDayContext.js';
 // Descriptive analysis only. Never used to prescribe loads. Fit the full
@@ -40,6 +41,7 @@ function comparisonBasis(rep) {
 // and target that the runner actually displayed so clearing both targets lands
 // above zero instead of being judged against an unused raw amplitude.
 function workoutExpectationAnchor(rep, curve) {
+  if (isManualHistoryEntry(rep)) return null;
   const prediction = rep.force_recording?.prediction_check;
   const savedLoad = positive(prediction?.planned_load_kg)
     ? Number(prediction.planned_load_kg) : null;

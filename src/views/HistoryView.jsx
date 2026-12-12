@@ -1,3 +1,4 @@
+import { manualHistoryLoad, isManualHistoryEntry } from "../model/historyEntry.js";
 import { displayedRepTime, editedRepTime } from "../model/pullMeasurement.js";
 import { isPeakMeasurement, isValidPeakMeasurement } from '../model/peakTest.js';
 import { isPeakTestRep } from '../model/peakForce.js';
@@ -35,8 +36,10 @@ import { TARGET_OPTIONS } from "../model/zones.js";
 import {
   loadLS, saveLS,
   LS_BW_LOG_KEY, LS_HISTORY_DOMAIN_KEY, LS_WORKOUT_LOG_KEY,
+  LS_REP_DELETED_SLOTS_KEY, LS_REP_SLOT_DELETE_QUEUE_KEY,
   LS_BW_DIRTY_KEY, markDirty, clearDirty,
 } from "../lib/storage.js";
+import { nextRepInSet } from "../lib/repSlotDeletionQueue.js";
 import { WorkoutHistoryView } from "./WorkoutHistoryView.jsx";
 import { ClimbingHistoryList } from "./ClimbingHistoryList.jsx";
 import { CalendarHeatmap } from "./CalendarHeatmap.jsx";
@@ -145,17 +148,20 @@ export function HistoryView({
   const [hand,        setHand]        = useState("");
   const [target,      setTarget]      = useState(0);
   const [editKey,     setEditKey]     = useState(null);
-  const [editHand,    setEditHand]    = useState("L");
-  const [editGrip,    setEditGrip]    = useState("");
+  // Null follows the current session. Only a picker tap stages a bulk edit.
+  const [editHand,    setEditHand]    = useState(null);
+  const [editGrip,    setEditGrip]    = useState(null);
   const [editTarget,  setEditTarget]  = useState(null); // target_duration seconds
   const [noteKey,     setNoteKey]     = useState(null); // session currently showing note editor
   // Per-rep editing
   const [repEditMode, setRepEditMode] = useState(null);        // cardKey with reps in edit mode
-  const [editingRep,  setEditingRep]  = useState(null);        // { sessKey: cardKey, repIdx, rep }
+  const [editingRep,  setEditingRep]  = useState(null);        // { sessKey: cardKey, repIdx, rep, initial }
   const [addingRep,   setAddingRep]   = useState(null);        // cardKey being added to
   const [editRepLoad, setEditRepLoad] = useState("");          // display-unit load (edit or add)
   const [editRepTime, setEditRepTime] = useState("");          // seconds (edit or add)
-  const [editRepHand, setEditRepHand] = useState(null);        // "L" | "R" — null in add-mode means "auto-derive at save"
+  const [editRepHand, setEditRepHand] = useState(null);
+  const deletedSlots = useLSValue(LS_REP_DELETED_SLOTS_KEY);
+  const pendingSlots = useLSValue(LS_REP_SLOT_DELETE_QUEUE_KEY);
   const [editRepRest, setEditRepRest] = useState("");          // seconds of rest_s (edit or add) — empty string means "leave existing value"
   // Sticky add-rep hand (2026-07): remembers the last hand you added
   // within a session so logging a run of the OTHER hand's reps (e.g. the
@@ -192,11 +198,18 @@ export function HistoryView({
 
   const openRepEdit = (sessKey, repIdx, rep) => {
     setAddingRep(null);
-    setEditingRep({ sessKey, repIdx, rep });
-    setEditRepLoad(String(fmt1(toDisp(effectiveLoad(rep), unit))));
-    setEditRepTime(String(displayedRepTime(rep.actual_time_s, rep.force_recording)));
+    // The display rounds force to one decimal. Preserve the original values
+    // when correcting a different field, including a move to the other hand.
+    const initial = {
+      load: fmtW(effectiveLoad(rep), unit),
+      time: String(displayedRepTime(rep.actual_time_s, rep.force_recording)),
+      rest: rep.rest_s != null ? String(rep.rest_s) : "",
+    };
+    setEditingRep({ sessKey, repIdx, rep, initial });
+    setEditRepLoad(initial.load);
+    setEditRepTime(initial.time);
     setEditRepHand(rep.hand === "L" || rep.hand === "R" ? rep.hand : null);
-    setEditRepRest(rep.rest_s != null ? String(rep.rest_s) : "");
+    setEditRepRest(initial.rest);
   };
   const closeRepEdit = () => { setEditingRep(null); setAddingRep(null); setEditRepHand(null); setEditRepRest(""); };
 
@@ -210,7 +223,12 @@ export function HistoryView({
     // required (it's the rep's identity); load is optional — when
     // blank or non-positive we simply leave the existing load intact.
     if (!Number.isFinite(newTime) || newTime <= 0) return;
-    const updates = editedRepTime(editingRep.rep, newTime);
+    const { rep, initial } = editingRep;
+    const updates = {};
+    if (editRepTime !== initial.time) {
+      Object.assign(updates, editedRepTime(rep, newTime));
+      if (rep.target_duration > 0) updates.failed = isMixedDomainRep(rep) ? false : isShortfall(newTime, rep.target_duration);
+    }
     // Schema split (late May 2026). The "Load" field in the editor
     // means "what actually happened" — for Tindeq reps that's the
     // measured average force; for non-Tindeq reps that's the user's
@@ -219,21 +237,21 @@ export function HistoryView({
     // just typed in either case. prescribed_load_kg is intentionally
     // left untouched — the program's suggestion at write time is a
     // historical fact, not something to retconned via the editor.
-    if (Number.isFinite(loadKg) && loadKg > 0) {
-      if (editingRep.rep.avg_force_kg > 0) updates.avg_force_kg = loadKg;
+    if (editRepLoad !== initial.load && Number.isFinite(loadKg) && loadKg > 0) {
+      if (rep.avg_force_kg > 0) updates.avg_force_kg = loadKg;
       else updates.manual_load_kg = loadKg;
     }
-    if (editRepHand === "L" || editRepHand === "R") updates.hand = editRepHand;
-    // Re-derive failed from the new time so edits keep the flag honest.
-    const tgt = editingRep.rep.target_duration;
-    if (tgt > 0 && newTime > 0) updates.failed = isMixedDomainRep(editingRep.rep) ? false : isShortfall(newTime, tgt);
+    if ((editRepHand === "L" || editRepHand === "R") && editRepHand !== rep.hand) {
+      updates.hand = editRepHand;
+      setEditHand(null); // A saved rep correction supersedes a pending session hand.
+    }
     // Rest_s edit — only write if user typed a non-empty value (so
     // the field can be left blank to leave the existing value intact).
-    if (editRepRest.trim() !== "") {
+    if (editRepRest !== initial.rest && editRepRest.trim() !== "") {
       const restN = parseInt(editRepRest, 10);
       if (Number.isFinite(restN) && restN >= 0) updates.rest_s = restN;
     }
-    onUpdateRep(editingRep.rep, updates);
+    if (Object.keys(updates).length) onUpdateRep(rep, updates);
     closeRepEdit();
   };
 
@@ -254,58 +272,30 @@ export function HistoryView({
     setEditRepRest("");   // empty = saveRepAdd will default to 20s (matches sync.js fallback)
   };
 
-  const saveRepAdd = (sess) => {
+  // Preview and save the same slot. A deleted opener cannot be reused
+  // even if that hand no longer has a visible rep.
+  const addSlotFor = (sess) => {
+    const slot = {
+      date: sess.date, session_id: sess.allReps[0]?.session_id || null, hand: editRepHand,
+      set_num: Math.max(1, ...sess.allReps.map(r => r.set_num || 1)),
+    };
+    const { repNum, openerDeleted } = nextRepInSet(history, slot, deletedSlots, pendingSlots);
+    return { slot: { ...slot, rep_num: repNum }, openerDeleted };
+  };
+
+  const saveRepAdd = (sess, slot) => {
     const loadKg = fromDisp(parseFloat(editRepLoad), unit);
     const time   = parseFloat(editRepTime);
     if (!loadKg || !time) return;
     const existingReps = sess.allReps;
-    const maxSetNum = existingReps.length
-      ? Math.max(...existingReps.map(r => r.set_num || 1))
-      : 1;
-    const sessionId = existingReps[0]?.session_id || null;
-    // Derive hand for the new rep:
-    //  - If the user explicitly picked L or R in the editor, honor it.
-    //  - Otherwise single-hand session: use sess.hand
-    //  - Otherwise mixed/Both session: alternate from last rep's hand (fallback L)
-    let newHand;
-    if (editRepHand === "L" || editRepHand === "R") {
-      newHand = editRepHand;
-    } else {
-      newHand = sess.sessionHand;
-      if (sess.sessionHand === "B") {
-        const lastHand = existingReps.length ? existingReps[existingReps.length - 1].hand : null;
-        newHand = lastHand === "L" ? "R" : "L";
-      }
-    }
     // Remember this choice so the next add to this session defaults to it.
-    lastAddHandRef.current = { sessKey: addingRep, hand: newHand };
-    // Reps are numbered within their set and hand, as the runner numbers
-    // them: rep 1 of each hand is that hand's opener.
-    const maxRepNum = Math.max(0, ...existingReps
-      .filter(r => (r.set_num || 1) === maxSetNum && r.hand === newHand)
-      .map(r => r.rep_num || 0));
+    lastAddHandRef.current = { sessKey: addingRep, hand: slot.hand };
     const newRep = {
-      date:            sess.date,
+      ...slot,
       grip:            sess.grip,
-      hand:            newHand,
       target_duration: sess.target_duration,
       actual_time_s:   time,
-      // Manual rep entry from History — no Tindeq measurement happened,
-      // so avg_force_kg stays null (don't fabricate "Tindeq data" by
-      // mirroring the typed value into it). manual_load_kg captures
-      // "what you lifted" and prescribed_load_kg captures the same value
-      // as a best-guess fallback (since there's no real prescription
-      // context for manually-added historical reps). weight_kg is
-      // mirrored for legacy reader safety; will be dropped when the
-      // weight_kg column is retired in a follow-up.
-      avg_force_kg:       null,
-      manual_load_kg:     loadKg,
-      prescribed_load_kg: loadKg,
-      weight_kg:          loadKg,
-      peak_force_kg:      null,  // unknown for manual entries (Tindeq captures it live)
-      load_provenance:    "nominal_setting", // typed in, like a live typed-in load
-      set_num:         maxSetNum,
-      rep_num:         maxRepNum + 1,
+      ...manualHistoryLoad(loadKg),
       // rest_s: prefer the user's typed value if present, otherwise
       // mirror the previous rep's rest_s, otherwise default to 20s
       // (the protocol default for all three zones).
@@ -315,7 +305,6 @@ export function HistoryView({
         const prev = existingReps.length ? existingReps[existingReps.length - 1].rest_s : null;
         return Number.isFinite(prev) ? prev : 20;
       })(),
-      session_id:      sessionId,
       failed:          isShortfall(time, sess.target_duration),
     };
     onAddRep(newRep);
@@ -341,17 +330,7 @@ export function HistoryView({
         hand,
         target_duration: newSessTarget,
         actual_time_s:   parseFloat(r.time),
-        // Manual session entry — see comment on the rep-add path above
-        // for the schema-split rationale. avg_force_kg null because
-        // no Tindeq; manual_load_kg captures "what was lifted";
-        // prescribed_load_kg mirrors it as a best-guess (no real
-        // prescription happened); weight_kg mirrored for legacy safety.
-        avg_force_kg:       null,
-        manual_load_kg:     loadKg,
-        prescribed_load_kg: loadKg,
-        weight_kg:          loadKg,
-        peak_force_kg:      null,  // unknown for manual entries (Tindeq captures it live)
-        load_provenance:    "nominal_setting", // typed in, like a live typed-in load
+        ...manualHistoryLoad(loadKg),
         set_num:         1,
         rep_num:         repsByHand[hand],
         rest_s:          0,
@@ -819,6 +798,7 @@ export function HistoryView({
         // so it stays in use for those callbacks below.
         const cardKey = `${sessKey}|${sess.date}`;
         const isEditing    = editKey    === cardKey;
+        const add = addingRep === cardKey ? addSlotFor(sess) : null;
         const multipleSets = sess.reps.some(r => Number(r.set_num ?? 1) > 1);
         return (
           <Card key={cardKey} style={{ marginBottom: 10 }}>
@@ -869,9 +849,9 @@ export function HistoryView({
                     >📝</button>
                     <button onClick={() => {
                       setEditKey(cardKey);
-                      setEditHand(sess.sessionHand);
-                      setEditGrip(sess.grip);
-                      setEditTarget(sess.target_duration);
+                      setEditHand(null);
+                      setEditGrip(null);
+                      setEditTarget(null);
                       setRepEditMode(cardKey);   // also enable per-rep editing
                       setNoteKey(null);
                       closeRepEdit();
@@ -936,8 +916,8 @@ export function HistoryView({
                     {["L","R"].map(h => (
                       <button key={h} onClick={() => setEditHand(h)} style={{
                         padding: "4px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
-                        background: editHand === h ? C.purple : C.border,
-                        color: editHand === h ? "#fff" : C.muted,
+                        background: (editHand ?? sess.sessionHand) === h ? C.purple : C.border,
+                        color: (editHand ?? sess.sessionHand) === h ? "#fff" : C.muted,
                       }}>{h === "L" ? "Left" : "Right"}</button>
                     ))}
                   </div>}
@@ -957,8 +937,8 @@ export function HistoryView({
                     ].map(g => (
                       <button key={g} onClick={() => setEditGrip(g)} style={{
                         padding: "4px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
-                        background: editGrip === g ? C.purple : C.border,
-                        color: editGrip === g ? "#fff" : C.muted,
+                        background: (editGrip ?? sess.grip) === g ? C.purple : C.border,
+                        color: (editGrip ?? sess.grip) === g ? "#fff" : C.muted,
                       }}>{g}</button>
                     ))}
                   </div>
@@ -968,25 +948,19 @@ export function HistoryView({
                   {TARGET_OPTIONS.map(o => (
                     <button key={o.seconds} onClick={() => setEditTarget(o.seconds)} style={{
                       padding: "4px 12px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
-                      background: editTarget === o.seconds ? C.blue : C.border,
-                      color: editTarget === o.seconds ? "#fff" : C.muted,
+                      background: (editTarget ?? sess.target_duration) === o.seconds ? C.blue : C.border,
+                      color: (editTarget ?? sess.target_duration) === o.seconds ? "#fff" : C.muted,
                     }}>{o.label}</button>
                   ))}
                 </div>}
                 {/* Row 3: save / cancel */}
                 <div style={{ display: "flex", gap: 8 }}>
                   <button onClick={() => {
-                    // Defense in depth: never write hand="B" to per-rep
-                    // rows. The picker no longer exposes "B", but we
-                    // leave editHand fall-back-equal-to-sess.hand on
-                    // open, which can be "B" for Both-mode sessions. If
-                    // the user taps Done without touching the picker,
-                    // skip the hand field — leave per-rep hands intact.
-                    // Only fields the user changed are written. The hand
-                    // changes only on a one-hand session switched to the other.
+                    // Per-rep saves can change the session while this form
+                    // stays open. Never replay its original defaults on Done.
                     const updates = {};
-                    if (editGrip !== sess.grip) updates.grip = editGrip;
-                    if (editTarget !== sess.target_duration && !sess.allReps.some(isMixedDomainRep)) updates.target_duration = editTarget;
+                    if (editGrip != null && editGrip !== sess.grip) updates.grip = editGrip;
+                    if (editTarget != null && editTarget !== sess.target_duration && !sess.allReps.some(isMixedDomainRep)) updates.target_duration = editTarget;
                     if ((editHand === "L" || editHand === "R") && sess.sessionHand !== "B" && editHand !== sess.sessionHand) updates.hand = editHand;
                     if (Object.keys(updates).length > 0) onUpdateSession(sessKey, updates);
                     setEditKey(null);
@@ -1047,7 +1021,8 @@ export function HistoryView({
                     Set 1 comparison. All sets are listed in the workout details below.
                   </p>}
                   {handEntries.map(({ handKey, handReps, rep1, restS, bundle, physModel }) => {
-                    // The stored prescribed_load_kg on rep 1 IS the
+                    // Backfilled weights have no workout target. For a live
+                    // session, the stored prescribed_load_kg on rep 1 is the
                     // prescription the user saw at session time. Read
                     // it directly instead of recomputing — recompute
                     // drifts as the engine state evolves (priors,
@@ -1056,9 +1031,10 @@ export function HistoryView({
                     // displayed live. Fall back to live recompute only
                     // for pre-schema-split sessions where the stored
                     // value is absent.
-                    const storedTargetKg = prescribedLoad(rep1);
+                    const unplanned = isManualHistoryEntry(rep1);
+                    const storedTargetKg = unplanned ? null : prescribedLoad(rep1);
                     let targetKg = storedTargetKg > 0 ? storedTargetKg : null;
-                    if (targetKg == null) {
+                    if (!unplanned && targetKg == null) {
                       const recomputed = prescription(priorHistory, handKey, sess.grip,
                         sess.target_duration,
                         { freshMap, threeExpPriors, referenceDate: sess.date });
@@ -1247,7 +1223,7 @@ export function HistoryView({
             {(editingRep?.sessKey === cardKey || addingRep === cardKey) && (
               <div style={{ marginTop: 10, padding: 10, background: C.bg, borderRadius: 8 }}>
                 <div style={{ fontSize: 12, color: C.muted, marginBottom: 8 }}>
-                  {addingRep === cardKey ? "Add rep" : "Edit rep"}
+                  {add ? `Add rep · ${add.slot.hand === "R" ? "Right" : "Left"} · Set ${add.slot.set_num} · Rep ${add.slot.rep_num}${add.openerDeleted ? " · Opener deleted" : ""}` : "Edit rep"}
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 8 }}>
                   <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
@@ -1308,7 +1284,7 @@ export function HistoryView({
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
-                    onClick={() => addingRep === cardKey ? saveRepAdd(sess) : saveRepEdit()}
+                    onClick={() => add ? saveRepAdd(sess, add.slot) : saveRepEdit()}
                     style={{
                       background: C.green, border: "none", borderRadius: 6, color: "#000",
                       fontSize: 11, fontWeight: 700, padding: "4px 10px", cursor: "pointer",

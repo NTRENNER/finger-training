@@ -156,3 +156,17 @@ eligibility and recording-basis guards. UI checks cover shared date windows
 without refits, date-labelled comparisons, duration/order filters, selectable
 measurement details, force units, and missing/single-hand evidence. Responsive
 browser checks use synthetic history at phone and desktop widths.
+
+## Manual entries added through History
+
+New sessions and individual reps added in History carry
+`force_recording.entry_source = manual_history`. These entries have an
+observed nominal load and no recorded workout plan. The existing numerical
+mirrors stay in place for progression compatibility during the freeze.
+Session Performance compares these holds with the earlier-day curve when
+available. History omits a workout target for them. Neither view treats the
+mirrored load as a prescription. The entry marker travels in the existing
+recording metadata, including during sync.
+
+Earlier unmarked rows are unchanged. A typed weight can genuinely equal
+a planned weight. Equality alone cannot establish how a rep was entered.

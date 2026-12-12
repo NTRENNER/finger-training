@@ -464,6 +464,9 @@ export const LS_HISTORY_DOMAIN_KEY = "ft_history_domain";
 export const LS_REP_DELETED_KEY = "ft_rep_deleted";
 // Complete slot identities must survive row deletion until cloud acknowledgement.
 export const LS_REP_SLOT_DELETE_QUEUE_KEY = "ft_rep_slot_delete_queue";
+// Acknowledged slot deletions are permanent. Reserve them when adding a rep
+// offline, even after the upload queue has drained.
+export const LS_REP_DELETED_SLOTS_KEY = "ft_rep_deleted_slots";
 
 // (LS_TRAINING_FOCUS_KEY retired May 2026 with the Training Focus
 // feature itself. The "ft_training_focus" entries on existing devices

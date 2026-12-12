@@ -49,8 +49,12 @@ The architecture should support:
 
 Observational associations must not be represented as established causal relationships. Where possible, distinguish frequency effects from volume, climbing exposure, grip, and protocol effects.
 
-## Governing principle
+## Governing principles
 
 **The curve prescribes. Analysis discovers. Coaching communicates. Research validates.**
+
+**Every valid effort should teach the app something. Every prescription should be supported by evidence. Every exclusion should be explainable.**
+
+An opening hold can inform the strength-duration curve. Later work can document training volume. A Peak Test can document maximum force. Keep what was planned, what was recorded and what each analysis used distinguishable. An audit should be able to explain the difference for each effort, including one recorded without a gauge.
 
 Grip Lab should continuously learn from every valid training effort without feeling obligated to offer advice after every workout.
