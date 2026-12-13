@@ -29,7 +29,7 @@ const sameOpeningHands = (a, b) => (a.openingHands ?? []).join() === (b.openingH
 // within 5% (0.25 kg minimum) or duration within 10% (2 s minimum). If neither
 // condition is met, the observations describe different tests and should not
 // be presented as a progress comparison.
-export function buildLikeForLikeComparison(sessions) {
+export function buildLikeForLikeComparison(sessions, { forceMatchFloorKg = FORCE_MATCH_FLOOR_KG } = {}) {
   if (!Array.isArray(sessions) || sessions.length < 2) return null;
   for (let latestIndex = 0; latestIndex < sessions.length - 1; latestIndex += 1) {
     const latest = sessions[latestIndex];
@@ -37,7 +37,7 @@ export function buildLikeForLikeComparison(sessions) {
     for (const earlier of olderSessions) {
       if (!sameOpeningHands(latest, earlier)) continue;
       const forceTolerance = Math.max(
-        FORCE_MATCH_FLOOR_KG,
+        forceMatchFloorKg,
         earlier.openingLoadKg * FORCE_MATCH_FRACTION
       );
       const durationTolerance = Math.max(

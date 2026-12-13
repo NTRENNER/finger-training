@@ -1,13 +1,11 @@
-import { comparisonReps, forceComparison } from '../model/curveComparison.js';
-import { SUPPORT_MIN_HOLD_FRAC } from '../model/baselines.js';
-import { ZONE6, ZONE_REF_T } from '../model/zones.js';
+import { balancedCurveComparison, comparisonReps, forceComparison } from '../model/curveComparison.js';
+import { ZONE6 } from '../model/zones.js';
 import { buildPeakForceTrend, PEAK_MAX_PROTOCOL_T } from '../model/peakForce.js';
 import { loadProvenance } from '../model/forceRecording.js';
 import { ymdLocal } from '../util.js';
 
 export const STAR_STEPS = [1, 2, 5, 10, 20, 35, 50, 75, 100];
 export const COMMUNITY_METRICS = [{ key: 'balanced', label: 'Balanced curve' }, ...ZONE6];
-const geometricMean = values => Math.exp(values.reduce((sum, n) => sum + Math.log(n), 0) / values.length);
 
 // Presentation-only adapter. Read the same frozen comparison as Analysis;
 // neither change baseline pins nor fit a second community model.
@@ -16,13 +14,7 @@ export function communityComparison(overlay, metric, date) {
     const point = forceComparison(overlay, metric, date);
     return point && { ...point, support: [metric] };
   }
-  const support = ZONE6.filter(z => overlay?.baselineMaxHoldS == null
-    || overlay.baselineMaxHoldS >= ZONE_REF_T[z.key] * SUPPORT_MIN_HOLD_FRAC).map(z => z.key);
-  const points = support.map(key => forceComparison(overlay, key, date));
-  if (!points.length || points.some(p => !p || !(p.before > 0) || !(p.now > 0))) return null;
-  const before = geometricMean(points.map(p => p.before));
-  const now = geometricMean(points.map(p => p.now));
-  return { before, now, percent: (now / before - 1) * 100, baselineDate: overlay.baselineDate, support };
+  return balancedCurveComparison(overlay, date);
 }
 
 function evidenceTime(reps) {

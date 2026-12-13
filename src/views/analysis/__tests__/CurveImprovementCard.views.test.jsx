@@ -30,7 +30,7 @@ test("percentage stays default; weight shows pounds or kilograms at the same dom
   expect(tile).toHaveTextContent("+9.4 kg");
   expect(tile).toHaveTextContent("47.0 → 56.4 kg");
   expect(tile).toHaveTextContent("at 30s");
-  expect(screen.queryByText("total")).not.toBeInTheDocument();
+  expect(screen.queryByText("Cumulative change")).not.toBeInTheDocument();
   view.rerender(<CurveImprovementCard {...props} unit="lbs" />);
   expect(tile).toHaveTextContent("+20.7 lbs");
   fireEvent.click(tile);
@@ -126,4 +126,18 @@ test("weight tiles select a dated weight chart without opening a modal", () => {
   fireEvent.change(screen.getByRole("slider"), { target: { value: "0" } });
   expect(screen.getByLabelText("Weight progress comparison")).toHaveTextContent("+0.0 kg");
   expect(screen.getByLabelText("Weight progress comparison")).toHaveTextContent(/Jun 1(, 2026)? → Jun 1/);
+});
+
+test.each(["L", "R"])("static %s tiles scale estimated values by date before formatting", handView => {
+  const key = `Crusher|${handView}`;
+  const pull = {
+    ...history[0], date: "2026-07-01", hand: handView, target_duration: 115,
+    actual_time_s: 110, failure_valid: true, load_provenance: "measured_force",
+  };
+  render(<CurveImprovementCard {...props} history={[pull]} historyOverlay={{}} handView={handView}
+    perHandGripBaselines={{ [key]: baseline }} perHandGripEstimates={{ [key]: [0, 0, 60] }}
+    unit="lbs" normalizeOn bodyWeight={60}
+    bwLog={[{ date: baseline.date, kg: 50 }, { date: pull.date, kg: 60 }]} />);
+  expect(screen.getByText("Baseline 0.79 × BW")).toBeInTheDocument();
+  expect(screen.getByText("Now 0.79 × BW")).toBeInTheDocument();
 });

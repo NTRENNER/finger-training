@@ -50,6 +50,7 @@ import {
   GRIP_BASELINE_REP_THRESHOLD,
   GRIP_BASELINE_DURATION_THRESHOLD,
 } from "../../model/baselines.js";
+import { normalizeHistoryOverlay, scaleAmps } from "../../model/normalizeHistoryOverlay.js";
 import { predForceThreeExp } from "../../model/threeExp.js";
 import {
   forceComparison, comparisonReps, progressForce, curveEvidence, curveEvidenceDots,
@@ -60,9 +61,6 @@ import { buildMeasuredDomainProgress } from "../../model/measuredDomainProgress.
 import { ZoneSessionHistoryModal } from "./ZoneSessionHistoryModal.jsx";
 import { PeakForceHistoryModal } from "./PeakForceHistoryModal.jsx";
 import "./CurveImprovementCard.css";
-
-const scaleAmps = (amps, bw) =>
-  Array.isArray(amps) && bw > 0 ? amps.map(value => value / bw) : amps;
 
 function latestDateForKey(history, key) {
   if (!key) return null;
@@ -91,37 +89,6 @@ function normalizeEstimateMap(estimates, history, bwForDate) {
     key,
     scaleAmps(amps, bwForDate(latestDateForKey(history, key))),
   ]));
-}
-
-function normalizeHistoryOverlay(historyOverlay, bwForDate) {
-  const out = {};
-  for (const [grip, overlay] of Object.entries(historyOverlay || {})) {
-    const normalizeBranch = branch => {
-      if (!branch) return branch;
-      return {
-        ...branch,
-        baselineAmps: scaleAmps(branch.baselineAmps, bwForDate(branch.baselineDate)),
-        progressPointsByDate: branch.progressPointsByDate && new Map([...branch.progressPointsByDate].map(([date,points])=>
-          [date,points.map(p=>({...p,f:p.f/bwForDate(date)}))])),
-        ampsByDate: new Map(
-          [...(branch.ampsByDate || new Map()).entries()].map(([date, amps]) => [
-            date,
-            scaleAmps(amps, bwForDate(date)),
-          ])
-        ),
-      };
-    };
-    out[grip] = {
-      ...normalizeBranch(overlay),
-      perHand: Object.fromEntries(
-        Object.entries(overlay.perHand || {}).map(([hand, branch]) => [
-          hand,
-          normalizeBranch(branch),
-        ])
-      ),
-    };
-  }
-  return out;
 }
 
 function BaselineProgressRow({ grip, history, hand = null, divider = false }) {
@@ -159,12 +126,19 @@ function BaselineProgressRow({ grip, history, hand = null, divider = false }) {
 }
 
 // One-line explainer under the header.
-function BasisNote() {
+function BasisNote({ normalizeOn, unit }) {
   return (
     <div style={{ fontSize: 13, color: C.muted, marginBottom: 12, lineHeight: 1.5 }}>
-      Estimated from your recorded force and duration. Compare the same grip, hand, and setup; select a zone to explore its progress and sessions.
+      {normalizeOn
+        ? `Curve estimates use bodyweight at baseline start and on the selected date. Matched pulls and peaks show recorded force in ${unit}.`
+        : "Estimates use recorded force and duration. Compare the same grip, hand and setup."}
+      {" "}Select a zone to explore its sessions.
     </div>
   );
+}
+
+function estimatedForceText(force, unit, normalizeOn) {
+  return normalizeOn ? `${force.toFixed(2)} × BW` : `${fmtW(force, unit)} ${unit}`;
 }
 
 function measuredResultText(result, unit, peak = false) {
@@ -202,6 +176,7 @@ function staticOverlay(baseline, amps, history, grip, hand = null) {
   return {
     baselineAmps: baseline?.amps,
     baselineDate: baseline?.date,
+    baselineEndDate: baseline?.baselineEndDate,
     baselineMaxHoldS: baseline?.maxHoldS,
     dates: date ? [date] : [],
     ampsByDate: new Map([[date, amps]]),
@@ -211,12 +186,12 @@ function staticOverlay(baseline, amps, history, grip, hand = null) {
 
 function StaticGripTiles({
   grip, imp, divider, onZoneSelect, onPeakSelect, selectedZoneKey,
-  overlay, mode, unit, reps, history, handView,
+  overlay, mode, unit, reps, history, handView, normalizeOn,
 }) {
   return <GripBlock grip={grip} overlay={overlay} staticImprovement={imp}
     divider={divider} onZoneSelect={onZoneSelect} selectedZoneKey={selectedZoneKey}
     onPeakSelect={onPeakSelect} mode={mode} unit={unit} reps={reps}
-    history={history} handView={handView} />;
+    history={history} handView={handView} normalizeOn={normalizeOn} />;
 }
 
 // Total Δ% + the six zone tiles. Shared by every render path.
@@ -228,7 +203,7 @@ function ImprovementRow({
   onPeakSelect = null,
   selectedZoneKey = null,
   mode = "percent", comparisons = {}, unit = "lbs", baselineDate = null, evidenceDates = null,
-  measuredProgress = null,
+  measuredProgress = null, normalizeOn = false,
 }) {
   return (
     <div style={{ marginBottom: 10 }}>
@@ -240,7 +215,7 @@ function ImprovementRow({
           <div style={{ fontSize: 26, fontWeight: 900, color: (imp.total ?? 0) >= 0 ? C.green : C.red, lineHeight: 1 }}>
             {imp.total == null ? "—" : `${imp.total >= 0 ? "+" : ""}${imp.total}%`}
           </div>
-          <div style={{ fontSize: 11, color: C.muted }}>total</div>
+          <div style={{ fontSize: 11, color: C.muted }}>Cumulative change</div>
         </div>}
       </div>
       <div className="curve-improvement-zone-grid">
@@ -252,6 +227,7 @@ function ImprovementRow({
           // it's already excluded from the total.
           const unbaselined = mode === "weight" ? !comparisons[z.key] : val == null;
           const selected = selectedZoneKey === z.key;
+          const zoneDate = comparisons[z.key]?.baselineDate;
           const measured = measuredItemForZone(measuredProgress, z.key);
           const peak = z.key === "max_strength";
           const modelContent = (
@@ -266,6 +242,10 @@ function ImprovementRow({
                   {val >= 0 ? "+" : ""}{val}%
                 </div>
               )}
+              {mode === "percent" && zoneDate && zoneDate !== baselineDate &&
+                <div style={{ fontSize: 11, color: C.muted, marginTop: 3 }}>
+                  vs {fmtDay(zoneDate)} · excluded from total
+                </div>}
               {evidenceDates?.[z.key] && <div style={{fontSize:11,color:C.muted,marginTop:3}}>Evidence through {evidenceDates[z.key]}</div>}
             </>
           );
@@ -324,9 +304,9 @@ function ImprovementRow({
                 Estimated · fixed {estimatedFallback.duration}s
               </span>
               <span className="curve-improvement-measured-values">
-                <span>Baseline {fmtW(estimatedFallback.before, unit)} {unit}</span>
+                <span>Baseline {estimatedForceText(estimatedFallback.before, unit, normalizeOn)}</span>
                 <span className="curve-improvement-measured-arrow" aria-hidden="true">→</span>
-                <span>Now {fmtW(estimatedFallback.now, unit)} {unit}</span>
+                <span>Now {estimatedForceText(estimatedFallback.now, unit, normalizeOn)}</span>
               </span>
             </>
           ) : measured?.sessions > 0 ? (
@@ -430,7 +410,7 @@ function OverlayChart({
   normalizeOn,
   maxDur,
   color,
-  baselineDate,
+  baselineRange,
   nowDate,
   overlay,
   evidence = [],
@@ -473,14 +453,15 @@ function OverlayChart({
           domain={yDomain}
           tick={CHART.tick}
           width={64}
-          unit={normalizeOn ? "" : ` ${unit}`}
+          tickFormatter={normalizeOn ? value => Number(value).toFixed(2) : undefined}
+          unit={` ${displayUnit}`}
         />
         <Tooltip content={<CurveTooltip activeDot={activeDot}
           format={val => `${normalizeOn ? Number(val).toFixed(2) : fmt1(val)} ${displayUnit}`} />} />
         <Line dataKey="past" stroke={C.muted} strokeWidth={2} strokeDasharray="6 4"
-          dot={false} connectNulls name={`Baseline (${fmtDay(baselineDate)})`} isAnimationActive={false} />
+          dot={false} connectNulls name={`Baseline (${baselineRange})`} isAnimationActive={false} />
         <Line dataKey="now" stroke={color} strokeWidth={3}
-          dot={false} connectNulls name={`Now (${nowDate})`} isAnimationActive={false} />
+          dot={false} connectNulls name={`Through ${fmtDay(nowDate)}`} isAnimationActive={false} />
         {/* The reps behind each curve: grip-coloured for those since the
             baseline (up to the Now date), and grey rings on top for the
             baseline's own window so overlapping points stay readable. */}
@@ -514,6 +495,10 @@ function GripBlock({
   const last = Math.max(0, dates.length - 1);
   const idx = nowIdx == null ? last : Math.max(0, Math.min(last, nowIdx));
   const nowDate = dates[idx];
+  const baselineDate = overlay.baselineDate || staticImprovement?.baselineDate;
+  const baselineRange = overlay.baselineEndDate && overlay.baselineEndDate !== baselineDate
+    ? `${fmtDay(baselineDate)} – ${fmtDay(overlay.baselineEndDate)}`
+    : fmtDay(baselineDate);
   const nowAmps = overlay.ampsByDate.get(nowDate);
   const color = GRIP_COLORS[grip] || C.blue;
   const measuredProgress = useMemo(() => buildMeasuredDomainProgress(history, {
@@ -551,9 +536,11 @@ function GripBlock({
       borderBottom: divider ? `1px solid ${C.border}` : "none",
       marginBottom: divider ? 14 : 0,
     }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color }}>{grip}</div>
-        <div style={{ fontSize: 11, color: C.muted }}>{overlay.baselineDate || staticImprovement?.baselineDate ? `since ${fmtDay(overlay.baselineDate || staticImprovement.baselineDate)}` : ""}</div>
+        {baselineDate && <div style={{ fontSize: 11, color: C.muted, textAlign: "right" }}>
+          {nowDate && `Through ${fmtDay(nowDate)} vs `}{baselineRange} baseline
+        </div>}
       </div>
 
       {transition && <p style={{fontSize:13,color:C.muted}}>
@@ -575,7 +562,7 @@ function GripBlock({
             ? () => onPeakSelect(grip, staticImprovement ? null : nowDate)
             : null}
           selectedZoneKey={mode === "weight" ? weightZone : selectedZoneKey}
-          measuredProgress={measuredProgress}
+          measuredProgress={measuredProgress} normalizeOn={normalizeOn}
         />
       )}
 
@@ -594,7 +581,7 @@ function GripBlock({
         normalizeOn={normalizeOn}
         maxDur={maxDur}
         color={color}
-        baselineDate={overlay.baselineDate}
+        baselineRange={baselineRange}
         nowDate={nowDate}
         evidence={evidence}
       />}
@@ -605,8 +592,8 @@ function GripBlock({
           covered exactly the curve they were trying to watch move. */}
       {!staticImprovement && <div style={{ margin: "8px 0 0" }}>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color, marginBottom: 4 }}>
-          <span>Now: <b>{fmtDay(nowDate)}</b></span>
-          <span style={{ color: C.muted }}>{idx + 1} of {dates.length} session{dates.length === 1 ? "" : "s"} since baseline</span>
+          <span>As of <b>{fmtDay(nowDate)}</b></span>
+          <span style={{ color: C.muted }}>{idx + 1} of {dates.length} eligible day{dates.length === 1 ? "" : "s"}</span>
         </div>
         <HistorySlider endLabel={`${grip} comparison date`} endText={nowDate}
           max={last} end={idx} color={color} onEndChange={value => onScrub(grip, value)} />
@@ -652,7 +639,7 @@ export function CurveImprovementCard({
 }) {
   const [comparisonMode, setComparisonMode] = useState("percent");
   // Load and time comparisons always hold physical weight fixed.
-  const normalizeOn = normalizePreference && comparisonMode === "percent";
+  const normalizeOn = normalizePreference && bodyWeight > 0 && comparisonMode === "percent";
   // Per-grip "Now" slider index. null → latest date for that grip.
   const [nowIdxByGrip, setNowIdxByGrip] = useState({});
   const [zoneDetail, setZoneDetail] = useState(null);
@@ -677,8 +664,8 @@ export function CurveImprovementCard({
   const scaledData = useMemo(() => {
     if (!normalizeOn) {
       return {
-        gripImprovement,
-        perHandGripImprovement,
+        gripImprovement, gripBaselines, grip3xEstimates, global3xBaseline,
+        perHandGripImprovement, perHandGripBaselines,
         perHandGripEstimates,
         historyOverlay,
         improvement,
@@ -700,6 +687,10 @@ export function CurveImprovementCard({
       : null;
     return {
       gripImprovement: buildGripImprovement(scaledGripBaselines, scaledGripEstimates),
+      gripBaselines: scaledGripBaselines,
+      grip3xEstimates: scaledGripEstimates,
+      global3xBaseline: global3xBaseline && { ...global3xBaseline, amps: fallbackBaseline },
+      perHandGripBaselines: scaledPerHandBaselines,
       perHandGripImprovement: buildGripImprovement(
         scaledPerHandBaselines,
         scaledPerHandEstimates
@@ -760,7 +751,10 @@ export function CurveImprovementCard({
     || Object.keys(grip3xEstimates)[0]
     || (history || []).find(rep => rep?.grip)?.grip
     || null;
-  const displayGrip = selGrip || (!perGripMode && overlayGrips.has(fallbackGrip) ? fallbackGrip : null);
+  // A scoped grip must meet the grip baseline threshold even if it's the
+  // only grip the athlete has trained. The global fallback has a lower gate.
+  const displayGrip = selGrip || (grips.length === 1 ? grips[0] : null)
+    || (!perGripMode && overlayGrips.has(fallbackGrip) ? fallbackGrip : null);
   const zoneHistoryModal = zoneDetail ? (
     <ZoneSessionHistoryModal
       history={history}
@@ -828,7 +822,7 @@ export function CurveImprovementCard({
           of the pooled view, so expect noisier numbers.
         </div>
         <ComparisonModeSelector mode={comparisonMode} onChange={setComparisonMode} />
-        {comparisonMode !== "time" && <BasisNote />}
+        {comparisonMode !== "time" && <BasisNote normalizeOn={normalizeOn} unit={unit} />}
         {entries.length > 0 ? entries.map(([grip, imp, ph], i, arr) => {
           const divider = i < arr.length - 1;
           const selectedZoneKey = zoneDetail?.grip === grip ? zoneDetail.zoneKey : null;
@@ -855,7 +849,8 @@ export function CurveImprovementCard({
           return (
             <StaticGripTiles key={`${grip}|${handView}`} grip={grip} imp={imp}
               mode={comparisonMode} unit={unit} reps={comparisonReps(comparisonHistory, grip, handView)}
-              overlay={staticOverlay(perHandGripBaselines[`${grip}|${handView}`], perHandGripEstimates[`${grip}|${handView}`], history, grip, handView)}
+              normalizeOn={normalizeOn}
+              overlay={staticOverlay(scaledData.perHandGripBaselines[`${grip}|${handView}`], scaledData.perHandGripEstimates[`${grip}|${handView}`], history, grip, handView)}
               divider={divider}
               onZoneSelect={openZoneDetail}
               onPeakSelect={openPeakDetail}
@@ -888,7 +883,7 @@ export function CurveImprovementCard({
         </div>
       </div>
       <ComparisonModeSelector mode={comparisonMode} onChange={setComparisonMode} />
-      {comparisonMode !== "time" && <BasisNote />}
+      {comparisonMode !== "time" && <BasisNote normalizeOn={normalizeOn} unit={unit} />}
 
       {perGripMode ? (
         gripImpEntries.length > 0 || pendingGrips.length > 0 ? (
@@ -915,7 +910,8 @@ export function CurveImprovementCard({
                 <StaticGripTiles
                   key={grip}
                   mode={comparisonMode} unit={unit} reps={comparisonReps(comparisonHistory, grip)}
-                  overlay={staticOverlay(gripBaselines[grip], grip3xEstimates[grip], history, grip)}
+                  normalizeOn={normalizeOn}
+                  overlay={staticOverlay(scaledData.gripBaselines[grip], scaledData.grip3xEstimates[grip], history, grip)}
                   grip={grip}
                   imp={imp}
                   divider={divider}
@@ -957,30 +953,24 @@ export function CurveImprovementCard({
         ) : (
           <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
             Need ≥{GRIP_BASELINE_REP_THRESHOLD} fresh reps across
-            ≥{GRIP_BASELINE_DURATION_THRESHOLD} target durations on <b>{displayGrip}</b> for a fair apples-to-apples comparison. Pooled global baseline isn't shown here — it mixes muscle groups (FDP pinch vs FDS crush) and would produce misleading Δ%.
+            ≥{GRIP_BASELINE_DURATION_THRESHOLD} target durations on <b>{displayGrip}</b> to establish a baseline.
             <BaselineProgressRow grip={displayGrip} history={history} divider />
           </div>
         )
       ) : scaledData.improvement ? (
         // Global fallback (single-grip histories) — the pooled global fit.
-        <>
-          {global3xBaseline && (
-            <div style={{ fontSize: 11, color: C.muted, marginBottom: 8, textAlign: "right" }}>
-              since {fmtDay(global3xBaseline.date)}
-            </div>
-          )}
-          <StaticGripTiles
-            grip={fallbackGrip}
-            mode={comparisonMode} unit={unit} reps={comparisonReps(comparisonHistory, fallbackGrip)}
-            overlay={staticOverlay(global3xBaseline, grip3xEstimates[fallbackGrip], history, fallbackGrip)}
-            imp={gateGlobalImprovement(scaledData.improvement, global3xBaseline?.maxHoldS ?? null)}
-            onZoneSelect={fallbackGrip ? openZoneDetail : null}
-            onPeakSelect={fallbackGrip ? openPeakDetail : null}
-            selectedZoneKey={zoneDetail?.grip === fallbackGrip ? zoneDetail.zoneKey : null}
-            history={history}
-            handView={handView}
-          />
-        </>
+        <StaticGripTiles
+          grip={fallbackGrip}
+          mode={comparisonMode} unit={unit} reps={comparisonReps(comparisonHistory, fallbackGrip)}
+          normalizeOn={normalizeOn}
+          overlay={staticOverlay(scaledData.global3xBaseline, scaledData.grip3xEstimates[fallbackGrip], history, fallbackGrip)}
+          imp={gateGlobalImprovement(scaledData.improvement, global3xBaseline?.maxHoldS ?? null)}
+          onZoneSelect={fallbackGrip ? openZoneDetail : null}
+          onPeakSelect={fallbackGrip ? openPeakDetail : null}
+          selectedZoneKey={zoneDetail?.grip === fallbackGrip ? zoneDetail.zoneKey : null}
+          history={history}
+          handView={handView}
+        />
       ) : null}
     </Card>
   );

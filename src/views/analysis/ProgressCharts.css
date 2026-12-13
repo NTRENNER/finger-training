@@ -1,0 +1,130 @@
+.progress-charts {
+  color: #e6edf3;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  container-type: inline-size;
+}
+
+.progress-header,
+.progress-comparator {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.progress-header { margin-bottom: 12px; }
+.progress-comparator { margin: 12px 0 4px; }
+.progress-comparator span,
+.progress-charts small,
+.progress-note {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: #a7b2bf;
+}
+
+.progress-charts select {
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #39424d;
+  background: #0d1117;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.progress-charts button:focus-visible,
+.progress-charts select:focus-visible { outline: 2px solid #bc8cff; outline-offset: 2px; }
+.progress-charts .opener-select { width: 100%; margin-bottom: 9px; font-weight: 600; }
+.opener-bars { padding: 8px 0; border-bottom: 1px solid #30363d; }
+.opener-bar {
+  display: grid;
+  grid-template-columns: 5.2em minmax(24px, 1fr) 4.25em 5.3em;
+  gap: 7px;
+  text-align: right;
+  align-items: center;
+  padding: 7px 0;
+}
+.opener-bar > span:first-child { text-align: left; color: #a7b2bf; }
+.opener-bar div { background: #30363d; border-radius: 3px; }
+.opener-bar i { display: block; height: 12px; border-radius: 3px; background: var(--series); }
+.opener-bar:not(:last-child) i { opacity: .42; }
+.opener-bar[data-match] i { opacity: .72; }
+.progress-estimates,
+.progress-change {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.progress-estimates > div,
+.progress-change > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 12px;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 9px;
+}
+.progress-change span,
+.progress-estimates span { color: #a7b2bf; width: 100%; font-size: 12px; }
+.progress-estimates strong,
+.progress-change strong { font-size: 19px; letter-spacing: -.025em; }
+.progress-change b,
+.progress-estimates small { color: #c9a9ff; font-weight: 600; }
+.progress-grid {
+  display: grid;
+  grid-template-columns: .85fr repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  text-align: center;
+  align-items: center;
+}
+.progress-grid > span { font-size: 12px; font-weight: 600; color: #b2bbc6; }
+.progress-grid > span:first-child, .progress-name { text-align: left; }
+.progress-name { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.progress-name small { margin-top: 3px; }
+.progress-ring {
+  padding: 6px 1px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.progress-ring:disabled { cursor: default; color: #a7b2bf; }
+.progress-ring:not(:disabled):hover { background: #ffffff08; }
+.progress-ring[aria-pressed=true] { border-color: #bc8cff94; background: #bc8cff0e; }
+.progress-ring > span { display: grid; place-items: center; }
+.progress-ring svg,
+.progress-ring b { grid-area: 1 / 1; }
+.progress-ring svg { width: clamp(56px, 19cqi, 74px); }
+.progress-ring b { font-size: clamp(13px, 4.6cqi, 16px); }
+.progress-ring small { font-size: 11px; text-wrap: balance; }
+.curve-timeline { border-top: 1px solid #30363d; margin-top: 14px; }
+.curve-timeline .history-slider { margin: 0; }
+@container (max-width: 390px) {
+  .progress-estimates > div, .progress-change > div { padding: 9px; }
+  .progress-estimates strong, .progress-change strong { font-size: 17px; }
+  .progress-estimates small, .progress-change b { width: 100%; }
+  .opener-bar { font-size: 12px; gap: 4px; }
+}
+@container (max-width: 335px) {
+  .progress-grid { grid-template-columns: minmax(0, .8fr) repeat(2, minmax(0, 1fr)); }
+  .progress-name { font-size: 13px; }
+  .progress-header select { width: 100%; }
+  .opener-bar { grid-template-columns: 4.2em minmax(18px, 1fr) 4em 4.8em; }
+}

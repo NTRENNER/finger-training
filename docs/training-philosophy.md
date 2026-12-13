@@ -61,6 +61,12 @@ An opening hold can inform the strength-duration curve. Later work can document 
 
 Name the reference next to the result. An athlete holding 14.2 kg for 70 seconds against a 15 kg plan and a 12 kg curve estimate is 0.8 kg below plan and 2.2 kg above the curve. Neither comparison establishes improvement over an earlier effort. For that claim, match the grip, hand, load or duration, timing convention and training context. If a fair comparison is unavailable, show the work and explain the gap.
 
+**Recognize breakthroughs immediately. Require repeated evidence before declaring a lasting change in capacity.**
+
+Show the measured change in hold time and load against a comparable earlier effort. Keep the cumulative curve estimate separate. An athlete can improve both time and load on a single day while the long-term estimate barely moves. To describe lasting improvement, look for similar results on independent training days under comparable conditions.
+
+When tracking recovery between reps, show the actual rest, the time on the second hold relative to the first, and the seconds sustained across the same later reps. A longer first hold can lower the retained percentage even if later performance improves. Claims about recovery while climbing require evidence from climbing.
+
 **Consistency across the entire application is our next major development objective.**
 
 Follow one effort from planning and Start through recording, History, Analysis and research. Preserve its source, timing, actual work and the plan shown at the time. Screens answering the same question should use the same evidence and calculation. When two views answer different questions, name each comparison. Test both hand filters, the combined view, device and manual sessions, edits and offline recovery together.

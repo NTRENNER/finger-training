@@ -1,6 +1,6 @@
 import { predForceThreeExp } from "./threeExp.js";
 import { SUPPORT_MIN_HOLD_FRAC, baselineWindow } from "./baselines.js";
-import { ZONE_REF_T } from "./zones.js";
+import { ZONE6, ZONE_REF_T } from "./zones.js";
 import { effectiveLoad, freshFitReps, sane } from "./load.js";
 
 const validAmps = amps => Array.isArray(amps) && amps.length === 3
@@ -146,4 +146,18 @@ export function curveEvidenceDots(evidence, { nowDate, tMin, tMax, display = f =
     since: shown.filter(p => !p.baseline && p.date <= nowDate).map(dot),
     peak: shown.reduce((m, p) => Math.max(m, display(p.f)), 0),
   };
+}
+
+const geometricMean = values => Math.exp(values.reduce((sum, n) => sum + Math.log(n), 0) / values.length);
+
+// Unrounded balanced change for the timeline and community milestones.
+// Only include durations supported by the chosen reference.
+export function balancedCurveComparison(overlay, date) {
+  const support = ZONE6.filter(z => overlay?.baselineMaxHoldS == null
+    || overlay.baselineMaxHoldS >= ZONE_REF_T[z.key] * SUPPORT_MIN_HOLD_FRAC).map(z => z.key);
+  const points = support.map(key => forceComparison(overlay, key, date));
+  if (!points.length || points.some(p => !p || !(p.before > 0) || !(p.now > 0))) return null;
+  const before = geometricMean(points.map(p => p.before));
+  const now = geometricMean(points.map(p => p.now));
+  return { before, now, percent: (now / before - 1) * 100, baselineDate: overlay.baselineDate, support };
 }

@@ -289,12 +289,12 @@ test("hand view renders the curve + Now slider when the hand has overlay data", 
 
   // Interactive block: slider present, defaulting to the latest date.
   const slider = screen.getByRole("slider");
-  expect(screen.getByText(/2 of 2 sessions since baseline/)).toBeInTheDocument();
+  expect(screen.getByText(/2 of 2 eligible days/)).toBeInTheDocument();
   expect(screen.getByText(/^Jul 1(, 2026)?$/)).toBeInTheDocument();
 
   // Scrub back to the first post-baseline session.
   fireEvent.change(slider, { target: { value: "0" } });
-  expect(screen.getByText(/1 of 2 sessions since baseline/)).toBeInTheDocument();
+  expect(screen.getByText(/1 of 2 eligible days/)).toBeInTheDocument();
   expect(screen.getByText(/^Jun 8(, 2026)?$/)).toBeInTheDocument();
 });
 

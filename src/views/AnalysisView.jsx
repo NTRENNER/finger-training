@@ -7,9 +7,10 @@ import { isCapacityEvidenceRep, comparableCapacityHistory } from "../model/force
 // ──────────────────────────────────────────────────────────────
 // The "Analysis" tab. Top-to-bottom render order:
 //
-//   1. Curve Improvement — modeled progress plus measured evidence.
-//   2. Recent Performance vs Prediction — calibrated pre-session comparison.
-//   3. Peak Force — instantaneous observed ceiling, when available.
+//   1. Short-term opening holds and long-term modeled progress.
+//   2. Curve Improvement — modeled progress plus measured evidence.
+//   3. Recent Performance vs Prediction — calibrated pre-session comparison.
+//   4. Peak Force — instantaneous observed ceiling, when available.
 //
 // State comes in via props: history, freshMap (built in
 // useRepHistory), activities, bodyWeight. threeExpPriors are
@@ -53,12 +54,19 @@ import { effectiveLoad, buildFreshLoadMap, repKey } from "../model/prescription.
 // even while the user is measurably getting stronger), the literature
 // benchmark bands aren't validated against personal performance, and
 // the underlying curve shape is already visible on History's F-D map and
-// the 3-min hold weight is shown on the Strength Balance card.
+// the 5s and 220s estimates are shown together in Long-term performance.
 import { PerformanceTrendCards } from "./analysis/PerformanceTrendCards.jsx";
 import { CurveImprovementCard } from "./analysis/CurveImprovementCard.jsx";
 import { AnalysisScopeToolbar } from "./analysis/AnalysisScopeToolbar.jsx";
 import { useGripFits } from "../hooks/useGripFits.js";
 import { useContinuousProgress } from "../hooks/useContinuousProgress.js";
+import { useLocalDay } from "../hooks/useLocalDay.js";
+import { analysisTimeline, curveProgress } from "../model/progressTimeline.js";
+import { normalizeHistoryOverlay } from "../model/normalizeHistoryOverlay.js";
+import { buildMatchedOpeners } from "../model/matchedOpeners.js";
+import { bwOnDate } from "../ui/format.js";
+import { LongTermPerformance, ShortTermPerformance } from "./analysis/ProgressCharts.jsx";
+
 export function AnalysisView({
   history, potentiationHistory = [], unit = "lbs", bodyWeight = null,
   activities = [],
@@ -230,7 +238,22 @@ export function AnalysisView({
 
   // Force Curves History overlay (cumulative per-grip / per-hand fits
   // by date). See src/hooks/useHistoryOverlay.js for the per-memo notes.
+  const today = useLocalDay();
   const continuousProgress = useContinuousProgress({history,grips,pinnedGripBaselines,pinnedPerHandBaselines});
+  const { displayHistory, historyOverlay } = continuousProgress;
+  const timeline = useMemo(() => analysisTimeline(historyOverlay, displayHistory), [historyOverlay, displayHistory]);
+  const progressRows = useMemo(() => {
+    const scaled = normalizationActive
+      ? normalizeHistoryOverlay(timeline, date => bwOnDate(bwLog, date)?.kg ?? bodyWeight)
+      : timeline;
+    return scopedGrips.map(grip => {
+      const branch = handView === "pooled" ? scaled[grip] : scaled[grip]?.perHand[handView];
+      return { grip, ...curveProgress(branch, today) };
+    });
+  }, [timeline, scopedGrips, handView, today, normalizationActive, bwLog, bodyWeight]);
+  const openers = useMemo(() => buildMatchedOpeners(displayHistory, {
+    grip: selGrip, handView, throughDate: today,
+  }), [displayHistory, selGrip, handView, today]);
 
   return (
     <div style={{ padding: "20px 16px" }}>
@@ -259,6 +282,15 @@ export function AnalysisView({
 
 
       {reps.length > 0 && <>
+        <CardBoundary name="Short-term performance">
+          <ShortTermPerformance key={performanceScopeKey} openers={openers} history={displayHistory} today={today} unit={unit} />
+        </CardBoundary>
+        <CardBoundary name="Long-term performance">
+          <LongTermPerformance key={performanceScopeKey} rows={progressRows} unit={unit}
+            normalizeOn={normalizationActive} handView={handView}
+            fallbackWeight={normalizationActive && progressRows.some(row => row.all.start
+              && !bwOnDate(bwLog, row.all.start)) ? bodyWeight : null} />
+        </CardBoundary>
         <CardBoundary name="Curve Improvement">
           <CurveImprovementCard
             improvement={improvement}
@@ -268,8 +300,7 @@ export function AnalysisView({
             global3xBaseline={global3xBaseline}
             selGrip={selGrip}
             grips={scopedGrips}
-            history={history}
-            historyOverlay={continuousProgress.historyOverlay}
+            history={displayHistory}
             maxDur={maxDur}
             unit={unit}
             normalizeOn={normalizationActive}
@@ -280,6 +311,7 @@ export function AnalysisView({
             perHandGripBaselines={perHandGripBaselines}
             perHandGripEstimates={perHandGripEstimates}
             {...continuousProgress}
+            historyOverlay={timeline}
             comparisonHistory={continuousProgress.displayHistory}
             gripImprovementFresh={gripImprovementFresh}
             perHandGripImprovementFresh={perHandGripImprovementFresh}
