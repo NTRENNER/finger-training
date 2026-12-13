@@ -22,21 +22,26 @@ export function stability(rows, forecastDate) {
         return {grip,hand,lastDay:group.at(-1).date,base:frozen(grip,hand).v4,omit:[],older:[],shift:[]};
       })
       .filter(p => p.base);
-    const probe = (sample,field,grip,removed) => {
+    const probe = (sample,field,grips,removed) => {
       const changed = makeDay(sample,forecastDate);
       for (const p of pairs) {
-        if (grip && p.grip !== grip) continue;
+        if (!grips.has(p.grip)) continue;
         const curve = changed(p.grip,p.hand).v4;
         const comparable = curve && curve.duration_basis === p.base.duration_basis ? curve : null;
         p[field].push(comparable);
         if (removed && removed !== p.lastDay) p.older.push(comparable);
       }
     };
-    for (const date of new Set(prior.map(r => r.date))) probe(prior.filter(r => r.date !== date),'omit',null,date);
+    // Both hands inform the grip prior. Removing an unrelated day would
+    // otherwise count as a zero change even when no usable alternative exists.
+    for (const [date,points] of Map.groupBy(fitted,r => r.date)) {
+      const grips = new Set(points.map(r => r.grip));
+      probe(prior.filter(r => r.date !== date),'omit',grips,date);
+    }
     for (const p of fitted) {
       const i = p[rowId], copy = prior.slice();
       copy[i] = { ...prior[i], actual_time_s: Number(prior[i].actual_time_s) + .1 };
-      probe(copy,'shift',p.grip);
+      probe(copy,'shift',new Set([p.grip]));
     }
     results.push(...pairs);
   }

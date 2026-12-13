@@ -116,3 +116,34 @@ test('stability uses raw v4, only strictly prior evidence and no fabricated flat
   assert.equal(result.addTenthSecond.comparisons,4);
   assert.ok(result.addTenthSecond.atSeconds[70].worstPct>0);
 });
+
+test('omitting unrelated days cannot give a single-day grip a flat stability score', async () => {
+  const { stability } = await import('./stability.mjs');
+  const both=[rep(1),rep(1,{hand:'R',id:'right'})];
+  const unrelated=[rep(2,{grip:'Crusher'}),rep(3,{failure_valid:false}),rep(4,{set_num:2})];
+  const result=stability([...both,...unrelated],day(5));
+  assert.deepEqual(result,stability(both,day(5)));
+  assert.equal(result.omitOneDay.comparisons,2);
+  assert.equal(result.keepLatestAndOmitAnother.comparisons,0);
+  for (const summary of [result.omitOneDay,result.keepLatestAndOmitAnother]) {
+    assert.deepEqual(summary.atSeconds[70],{comparable:0,medianWorstPct:null,worstPct:null});
+  }
+});
+
+test('each grip date counts once per curve, including dates contributing through the other hand', async () => {
+  const { stability } = await import('./stability.mjs');
+  const both=[rep(1),rep(1,{hand:'R',id:'right'})];
+  const rightOnly=rep(2,{hand:'R',actual_time_s:125,avg_force_kg:11});
+  const result=stability([rightOnly,...both,rep(3,{grip:'Crusher'})],day(4));
+  assert.equal(result.curves,2);
+  assert.equal(result.omitOneDay.comparisons,4);
+  assert.equal(result.omitOneDay.lostOrDifferentBasis,2);
+  // L keeps day 1 and can drop R's day 2. R keeps day 2 but loses its
+  // curve if day 1 is dropped, since a single grip point then remains.
+  const kept=result.keepLatestAndOmitAnother;
+  assert.equal(kept.comparisons,2);
+  assert.equal(kept.lostOrDifferentBasis,1);
+  assert.equal(kept.atSeconds[30].comparable,1);
+  assert.ok(kept.atSeconds[30].medianWorstPct>0);
+  assert.equal(result.addTenthSecond.comparisons,6);
+});

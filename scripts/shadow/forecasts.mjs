@@ -7,6 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { summarizePredictions, PREDICTION_EXPERIMENT } from '../../src/model/predictionTracking.js';
 import { ADAPTIVE_PREDICTION_EXPERIMENT } from '../../src/model/adaptivePrediction.js';
+import { firstSessionEvidence } from '../../src/model/firstSessionEvidence.js';
+import { isPotentiationMeasurement } from '../../src/model/potentiationRfd.js';
 import { ZONE_KEYS } from '../../src/model/zones.js';
 import { partition } from './study.mjs';
 import { forceStats, athleteDays, athletes, dayMean, round } from './report.mjs';
@@ -50,8 +52,41 @@ function timingStats(rows, arms) {
     ...Object.fromEntries(arms.map(k => [k, { maeSeconds: round(dayMean(days, r => Math.abs(r.time[k]))) }])) };
 }
 
-function breakdown(rows, arms, field, labels) {
-  return Object.fromEntries(labels.map(k => [k, forceStats(rows.filter(r => r[field] === k), arms)]));
+function breakdown(rows, arms, field, labels, stats = forceStats) {
+  return Object.fromEntries(labels.map(k => [k, stats(rows.filter(r => r[field] === k), arms)]));
+}
+
+// Determine freshness on all work before considering saved checks or outcome
+// quality. An interrupted or unforecasted session still affects the next one.
+function freshness(r, order) {
+  if (r.rep_num !== 1 || r.set_num !== 1) return 'not_opener';
+  const status = order(r);
+  if (status === 'later_session') return 'later_session';
+  if (status === 'unknown') return 'session_order_unknown';
+  if (status === 'peak_measurement' || !(r.target_duration >= 12)) return 'nonstandard_target';
+  return null;
+}
+
+const APP = ['app'], BOTH = ['app', 'challenger', 'established'];
+const TIME_PAIR = ['app', 'challenger'];
+function freshScores(app, paired, appTimed, pairedTimed) {
+  const curves = [...new Set(app.map(r => r.curve))].sort();
+  const force = (rows, arms) => ({
+    ...forceStats(rows, arms),
+    priorDays: breakdown(rows, arms, 'priorDays', PRIOR_DAY_BANDS),
+    grip: breakdown(rows, arms, 'grip', [...GRIPS, 'other']),
+    planned: breakdown(rows, arms, 'planned', ZONE_KEYS),
+    curve: breakdown(rows, arms, 'curve', curves),
+  });
+  // Retain the original experiment's two different planned-load tolerances.
+  const time = (rows, arms, loadTolerancePct) => ({
+    ...timingStats(rows, arms), loadTolerancePct,
+    curve: breakdown(rows, arms, 'curve', curves, timingStats),
+  });
+  return {
+    app: force(app, APP), challenger: force(paired, BOTH),
+    timing: { app: time(appTimed, APP, 10), challenger: time(pairedTimed, TIME_PAIR, 5) },
+  };
 }
 
 export function scoreForecasts(rows, { curveVersion = curveVersionResolver() } = {}) {
@@ -61,7 +96,8 @@ export function scoreForecasts(rows, { curveVersion = curveVersionResolver() } =
   const add = (counts, key) => { counts[key] = (counts[key] ?? 0) + 1; };
   let forecasts = 0;
   groups.forEach((group, athlete) => {
-    const records = group.map(openerForecastsOnly);
+    const records = group.filter(r => !isPotentiationMeasurement(r)).map(openerForecastsOnly);
+    const order = firstSessionEvidence(records);
     const seen = new Set();
     for (const r of records) {
       const p = r.force_recording?.[KEY];
@@ -70,14 +106,19 @@ export function scoreForecasts(rows, { curveVersion = curveVersionResolver() } =
       forecasts++;
       if (p.models?.current?.status !== 'ready') add(appCurveNotReady, p.models?.current?.reason ?? 'unavailable');
     }
-    const builds = new Map(records.map(r => [r.id, r.force_recording?.[KEY]?.build]));
+    const byId = new Map(records.map(r => [r.id, r]));
     const summary = summarizePredictions(records);
     for (const [k, n] of Object.entries(summary.exclusions)) exclusions[k] = (exclusions[k] ?? 0) + n;
     const label = r => ({ athlete, date: r.date, hand: r.hand,
       grip: GRIPS.includes(r.grip) ? r.grip : 'other', // Unrecognized names may identify someone.
-      planned: r.domain, priorDays: r.priorDaysBand, curve: curveVersion(builds.get(r.id)) });
+      planned: r.domain, priorDays: r.priorDaysBand,
+      curve: curveVersion(byId.get(r.id).force_recording[KEY].build),
+      excluded: freshness(byId.get(r.id), order) });
     for (const r of summary.observations.force) {
-      app.push({ ...label(r), force: { app: r.current - r.actual, measured: r.actual } });
+      const meta = label(r);
+      // Count each primary exclusion only once, even if it also had a time forecast.
+      if (meta.excluded) add(exclusions, meta.excluded);
+      app.push({ ...meta, force: { app: r.current - r.actual, measured: r.actual } });
     }
     for (const r of summary.adaptive.observations.force) {
       if (!Number.isFinite(r.established)) { add(exclusions, 'challenger_without_established_curve'); continue; }
@@ -92,21 +133,17 @@ export function scoreForecasts(rows, { curveVersion = curveVersionResolver() } =
       pairedTimed.push({ ...label(r), time: { app: r.current - r.actual, challenger: r.candidate - r.actual } });
     }
   });
-  const both = ['app', 'challenger', 'established'];
-  const curves = [...new Set(app.map(r => r.curve))].sort();
+  const fresh = r => !r.excluded;
   return {
-    version: 1, mode: 'stored_forecasts', experiment: PREDICTION_EXPERIMENT,
-    challengerExperiment: ADAPTIVE_PREDICTION_EXPERIMENT,
+    version: 2, mode: 'stored_forecasts', scope: 'first_session_per_grip_and_hand',
+    experiment: PREDICTION_EXPERIMENT, challengerExperiment: ADAPTIVE_PREDICTION_EXPERIMENT,
     athletes: groups.length, openerForecasts: forecasts, exclusions, appCurveNotReady,
-    app: { ...forceStats(app, ['app']),
-      priorDays: breakdown(app, ['app'], 'priorDays', PRIOR_DAY_BANDS),
-      grip: breakdown(app, ['app'], 'grip', [...GRIPS, 'other']),
-      planned: breakdown(app, ['app'], 'planned', ZONE_KEYS),
-      curve: breakdown(app, ['app'], 'curve', curves) },
-    challenger: { ...forceStats(paired, both),
-      priorDays: breakdown(paired, both, 'priorDays', PRIOR_DAY_BANDS),
-      grip: breakdown(paired, both, 'grip', [...GRIPS, 'other']),
-      planned: breakdown(paired, both, 'planned', ZONE_KEYS) },
-    timing: { app: timingStats(appTimed, ['app']), challenger: timingStats(pairedTimed, ['app', 'challenger']) },
+    ...freshScores(app.filter(fresh), paired.filter(fresh), appTimed.filter(fresh), pairedTimed.filter(fresh)),
+    // Reproduce the original all-session results without mixing them into
+    // fresh capacity or treating a second same-day opener as another day.
+    allSessions: {
+      app: forceStats(app, APP), challenger: forceStats(paired, BOTH),
+      timing: { app: timingStats(appTimed, APP), challenger: timingStats(pairedTimed, TIME_PAIR) },
+    },
   };
 }

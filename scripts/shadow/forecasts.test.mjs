@@ -75,3 +75,57 @@ test('output names no athlete, date or unrecognized grip', () => {
   const output = JSON.stringify(scoreForecasts(rows, { curveVersion: fixed }));
   assert.ok(!output.includes(marker) && !output.includes('2026-11'));
 });
+
+test('separates repeat sessions before computing both force and timing errors', () => {
+  const history = athlete('a');
+  const repeat = withForecast(history, opener('a', 8, 30, 16, {
+    id: 'second', session_id: 'later', session_started_at: date(8) + 'T14:00:00Z',
+  }));
+  const first = scoreForecasts(history, { curveVersion: fixed });
+  const result = scoreForecasts([repeat, ...history], { curveVersion: fixed });
+  assert.equal(result.openerForecasts, 3);
+  assert.equal(result.exclusions.later_session, 1);
+  assert.equal(result.allSessions.app.holds, 3);
+  assert.equal(result.allSessions.challenger.holds, 3);
+  assert.equal(result.allSessions.timing.challenger.holds, 3);
+  assert.deepEqual(result.app, first.app);
+  assert.deepEqual(result.challenger, first.challenger);
+  assert.deepEqual(result.timing, first.timing);
+});
+
+test('earlier work without a saved forecast still establishes session order for its athlete, grip and hand', () => {
+  const history = athlete('a');
+  const work = opener('a', 8, 18, 16, { id:'early', session_id:'early',
+    session_started_at:date(8)+'T11:00:00Z', failure_valid:false, end_reason:'interrupted' });
+  for (const row of [work, { ...work, set_num:2 }, { ...work, rep_num:2 }]) {
+    const score = scoreForecasts([...history, row, ...athlete('b')], { curveVersion: fixed });
+    assert.equal(score.challenger.holds, 3);
+    assert.equal(score.exclusions.later_session, 1);
+  }
+  for (const extra of [{ grip:'Crusher' }, { hand:'R' },
+    { force_recording:{session_protocol:{ id:'warmup_potentiation', version:1 }} }]) {
+    assert.equal(scoreForecasts([...history, { ...work,...extra }]).app.holds, 2);
+  }
+  const ambiguous = scoreForecasts([...history, { ...work, session_started_at:null }]);
+  assert.equal(ambiguous.exclusions.session_order_unknown,1);
+  assert.equal(ambiguous.challenger.holds,1);
+});
+
+test('paired force and time are split by the incumbent build, including unknown builds', () => {
+  const resolve = sha => sha === 'aaaa111' ? 'v4' : sha === 'bbbb111' ? 'v3' : 'unknown';
+  const early = athlete('old', {build:'bbbb111'});
+  const v4 = athlete('new', {build:'aaaa111'});
+  const unknown = athlete('other');
+  const score = rows => scoreForecasts(rows, {curveVersion:resolve});
+  const mixed = score([...early, ...v4, ...unknown]);
+  const alone = score(v4);
+  for (const group of ['v4','v3','unknown']) {
+    assert.equal(mixed.challenger.curve[group].holds, 2);
+    assert.equal(mixed.timing.challenger.curve[group].holds, 2);
+    assert.equal(mixed.timing.app.curve[group].holds, 2);
+  }
+  assert.deepEqual(mixed.challenger.curve.v4, alone.challenger.curve.v4);
+  assert.deepEqual(mixed.timing.challenger.curve.v4, alone.timing.challenger.curve.v4);
+  assert.equal(mixed.timing.challenger.loadTolerancePct,5);
+  assert.equal(mixed.timing.app.loadTolerancePct,10);
+});
