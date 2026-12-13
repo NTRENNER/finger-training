@@ -1,3 +1,5 @@
+import { createHistoryEncoder, decodeHistory } from './historyCodec.js';
+
 // ─────────────────────────────────────────────────────────────
 // LOCALSTORAGE HELPERS
 // ─────────────────────────────────────────────────────────────
@@ -218,6 +220,7 @@ runLegacyMigration();
 // coherent even for keys nobody currently subscribes to, so a later
 // subscriber's first snapshot is never stale.
 
+let encodeHistory = createHistoryEncoder();
 const lsListeners = new Map();     // logical key → Set<callback>
 const lsSnapshotCache = new Map(); // logical key → last parsed value
 
@@ -240,6 +243,7 @@ function notifyLS(key) {
 // a cross-tab localStorage.clear(), clearUserScopedLS, or the test
 // seams re-pointing nsUid.
 function invalidateAllLS() {
+  encodeHistory = createHistoryEncoder();
   const keys = new Set([...lsSnapshotCache.keys(), ...lsListeners.keys()]);
   lsSnapshotCache.clear();
   keys.forEach(k => notifyLS(k));
@@ -343,7 +347,7 @@ export function loadLS(key) {
   }
   if (raw == null) return null;
   try {
-    return JSON.parse(raw);
+    return key === LS_HISTORY_KEY ? decodeHistory(raw) : JSON.parse(raw);
   } catch {
     // QUARANTINE, don't just return null. Returning null for a
     // corrupt blob made callers initialize to [] and their
@@ -376,7 +380,8 @@ export function loadLS(key) {
 // retried and the rep exists only in memory.
 export function saveLS(key, v) {
   try {
-    localStorage.setItem(resolveKey(key), JSON.stringify(v));
+    const raw = key === LS_HISTORY_KEY ? encodeHistory(v) : JSON.stringify(v);
+    localStorage.setItem(resolveKey(key), raw);
   } catch (e) {
     console.error(`saveLS: write failed for "${key}" (${e?.name || "unknown"}) — data NOT persisted`);
     return false;

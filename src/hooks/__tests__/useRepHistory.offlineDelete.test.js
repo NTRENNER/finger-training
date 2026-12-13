@@ -313,6 +313,7 @@ test.each([sync.LS_QUEUE_KEY, LS_REP_SLOT_DELETE_QUEUE_KEY, LS_REP_DELETED_KEY, 
     try {
       await act(async () => { await result.current.updateRep(a, { hand: 'R' }); });
       expect(result.current.persistenceStatus).toBe('failed');
+      expect(result.current.persistenceIssue).toBe('hand_move');
       expect(result.current.history).toEqual([a]);
       expect(loadLS(LS_HISTORY_KEY)).toEqual([a]);
       expect(loadLS(sync.LS_QUEUE_KEY) || []).toEqual([]);
@@ -327,3 +328,117 @@ test.each([sync.LS_QUEUE_KEY, LS_REP_SLOT_DELETE_QUEUE_KEY, LS_REP_DELETED_KEY, 
     }
   }
 );
+
+// Exercise real storage and retry queues. A disconnected tab may have no
+// durable copy of its latest work when the browser asks it to sync again.
+function refuseWritesTo(...keys) {
+  const original = Storage.prototype.setItem;
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const writes = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+    if (keys.some(k => key.endsWith(k))) throw new DOMException('full', 'QuotaExceededError');
+    original.call(this, key, value);
+  });
+  return () => { writes.mockRestore(); errors.mockRestore(); };
+}
+
+test('a refresh cannot drop unpersisted reps when the upload and both local writes failed', async () => {
+  const a = rep('rep-a', 1), b = rep('rep-b', 2);
+  sync.fetchReps.mockResolvedValue([a]);
+  sync.pushRep.mockResolvedValue('error');
+  const { result } = renderHook(() => useRepHistory({ user }));
+  await waitFor(() => expect(result.current.historySynced).toBe(true));
+
+  const restore = refuseWritesTo(LS_HISTORY_KEY, sync.LS_QUEUE_KEY);
+  try {
+    await act(async () => { result.current.addReps([b]); });
+    expect(result.current.persistenceStatus).toBe('failed');
+    expect(result.current.persistenceIssue).toBe('local');
+    await act(async () => { await result.current.updateRep(a, { hand: 'R' }); });
+    expect(result.current.persistenceIssue).toBe('local');
+    expect(loadLS(LS_HISTORY_KEY)).toEqual([a]);
+    expect(loadLS(sync.LS_QUEUE_KEY)).toBeNull();
+    await act(async () => { await result.current.refreshHistory(); });
+    expect(result.current.allHistory).toEqual([b, a]);
+    expect(result.current.persistenceStatus).toBe('failed');
+  } finally { restore(); }
+
+  sync.pushRep.mockClear();
+  await act(async () => { await result.current.refreshHistory(); });
+  expect(sync.pushRep).toHaveBeenCalledWith(b);
+  expect(loadLS(sync.LS_QUEUE_KEY)).toEqual([b]);
+  expect(loadLS(LS_HISTORY_KEY)).toEqual([a, b]);
+  expect(result.current.persistenceStatus).toBe('saved');
+  expect(result.current.persistenceIssue).toBeNull();
+});
+
+test.each(['Retry saving', 'refresh'])('%s restages an edit when only the edit queue failed', async retry => {
+  const a = rep('rep-a', 1);
+  sync.fetchReps.mockResolvedValue([a]);
+  const { result } = renderHook(() => useRepHistory({ user }));
+  await waitFor(() => expect(result.current.historySynced).toBe(true));
+
+  const restore = refuseWritesTo(sync.LS_UPDATE_QUEUE_KEY);
+  try {
+    await act(async () => { await result.current.updateRep(a, { actual_time_s: 60 }); });
+    expect(loadLS(LS_HISTORY_KEY)[0].actual_time_s).toBe(60);
+    expect(result.current.persistenceIssue).toBe('local');
+    await act(async () => { await result.current.refreshHistory(); });
+    expect(result.current.allHistory[0].actual_time_s).toBe(60);
+    expect(result.current.persistenceStatus).toBe('failed');
+  } finally { restore(); }
+
+  if (retry === 'Retry saving') act(() => { result.current.retryPersistence(); });
+  else await act(async () => { await result.current.refreshHistory(); });
+  expect(loadLS(sync.LS_UPDATE_QUEUE_KEY)[0].updates.actual_time_s).toBe(60);
+  await act(async () => { await result.current.refreshHistory(); });
+  expect(result.current.allHistory[0].actual_time_s).toBe(60);
+  expect(result.current.persistenceStatus).toBe('saved');
+  expect(result.current.persistenceIssue).toBeNull();
+});
+
+test('a later edit supersedes an unwritten session edit without dropping other fields', async () => {
+  const a = rep('rep-a', 1);
+  sync.fetchReps.mockResolvedValue([a]);
+  const { result } = renderHook(() => useRepHistory({ user }));
+  await waitFor(() => expect(result.current.historySynced).toBe(true));
+
+  const restore = refuseWritesTo(sync.LS_UPDATE_QUEUE_KEY);
+  try {
+    await act(async () => { await result.current.updateSession('s1', { grip: 'Micro', actual_time_s: 55 }); });
+  } finally { restore(); }
+  await act(async () => { await result.current.updateSession('s1', { actual_time_s: 65 }); });
+  await act(async () => { await result.current.refreshHistory(); });
+  expect(result.current.allHistory).toEqual([{ ...a, grip: 'Micro', actual_time_s: 65 }]);
+  expect(result.current.persistenceStatus).toBe('saved');
+});
+
+test('failure to cache a cloud snapshot alone never freezes subsequent cloud refreshes', async () => {
+  const a = rep('rep-a', 1), b = rep('rep-b', 2);
+  sync.fetchReps.mockResolvedValue([a]);
+  const restore = refuseWritesTo(LS_HISTORY_KEY);
+  try {
+    const { result } = renderHook(() => useRepHistory({ user }));
+    await waitFor(() => expect(result.current.historySynced).toBe(true));
+    expect(result.current.persistenceStatus).toBe('failed');
+    expect(result.current.persistenceIssue).toBe('cache');
+    act(() => { result.current.retryPersistence(); });
+    expect(result.current.persistenceIssue).toBe('cache');
+    sync.fetchReps.mockResolvedValue([a, b]);
+    await act(async () => { await result.current.refreshHistory(); });
+    expect(result.current.allHistory).toEqual([a, b]);
+  } finally { restore(); }
+});
+
+test('a failed merged history save flags work that the cloud has not confirmed', async () => {
+  const a = rep('rep-a', 1), b = rep('rep-b', 2);
+  saveLS(LS_HISTORY_KEY, [b]);
+  sync.fetchReps.mockResolvedValue([a]);
+  sync.pushRep.mockResolvedValue('error');
+  const restore = refuseWritesTo(LS_HISTORY_KEY);
+  try {
+    const { result } = renderHook(() => useRepHistory({ user }));
+    await waitFor(() => expect(result.current.historySynced).toBe(true));
+    expect(result.current.allHistory).toEqual([a, b]);
+    expect(result.current.persistenceIssue).toBe('local');
+  } finally { restore(); }
+});

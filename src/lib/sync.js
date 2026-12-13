@@ -477,12 +477,13 @@ export function enqueueRepUpdate(entry) {
         ? { ...e, ...entry, updates: { ...e.updates, ...entry.updates }, ts: Date.now() }
         : e)
     : [...q, { ...entry, ts: Date.now() }];
-  saveLS(LS_UPDATE_QUEUE_KEY, next);
+  const saved = saveLS(LS_UPDATE_QUEUE_KEY, next);
   // A queued insert must carry the edit even if its upload runs first.
   const pending = loadLS(LS_QUEUE_KEY) || [];
   if (pending.some(r => targetsRep(entry, r))) {
     saveLS(LS_QUEUE_KEY, pending.map(r => targetsRep(entry, r) ? { ...r, ...entry.updates } : r));
   }
+  return saved;
 }
 
 const insertPending = entry => (loadLS(LS_QUEUE_KEY) || []).some(r => targetsRep(entry, r));

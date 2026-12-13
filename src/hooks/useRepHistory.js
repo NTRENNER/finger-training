@@ -116,19 +116,32 @@ export function useRepHistory({
 }) {
   const [history, renderHistory] = useState(() => loadLS(LS_HISTORY_KEY) || []);
   const [persistenceStatus, setPersistenceStatus] = useState('saved');
+  const [persistenceIssue, setPersistenceIssue] = useState(null);
   // React can batch several edits into one render. Reserve their new slots
   // and persist the complete result synchronously, before awaiting any IO.
   const latestHistory = useRef(history);
-  const retryPersistence = useCallback(() => {
-    setPersistenceStatus(persistHistory(latestHistory.current).status);
+  // A failed cache write after a download can be refreshed from the cloud.
+  // A failed local change may have no other copy. Keep edits in order until
+  // their queue is durable too, even if writing the history itself succeeded.
+  const unsavedHistory = useRef(false);
+  const unsavedEdits = useRef([]);
+  const saveLatest = useCallback(({ stagedStatus, local = false } = {}) => {
+    const edits = unsavedEdits.current;
+    while (edits.length && enqueueRepUpdate(edits[0]) !== false) edits.shift();
+    const status = stagedStatus || persistHistory(latestHistory.current).status;
+    unsavedHistory.current = status === 'failed' && (local || unsavedHistory.current);
+    setPersistenceStatus(edits.length ? 'failed' : status);
+    setPersistenceIssue(unsavedHistory.current || edits.length ? 'local' : status === 'failed' ? 'cache' : null);
+    return !edits.length && status !== 'failed';
   }, []);
-  const setHistory = useCallback((change, stagedStatus) => {
+  const retryPersistence = useCallback(() => saveLatest(), [saveLatest]);
+  const setHistory = useCallback((change, options = { local: true }) => {
     const next = typeof change === 'function' ? change(latestHistory.current) : change;
     if (next === latestHistory.current) return;
     latestHistory.current = next;
-    setPersistenceStatus(stagedStatus || persistHistory(next).status);
+    saveLatest(options);
     renderHistory(next);
-  }, []);
+  }, [saveLatest]);
 
   // Potentiation speed rides the same offline-first rep transport, but it
   // is a warm-up measurement, not training. Every model input below and
@@ -301,7 +314,7 @@ export function useRepHistory({
           !(r.session_id && sessionSet.has(r.session_id))
         );
         return filtered.length === h.length ? h : filtered;
-      });
+      }, { local: false });
     })();
     return () => { cancelled = true; };
 
@@ -360,6 +373,9 @@ export function useRepHistory({
     const generation = ++refreshGeneration.current;
     const cancelled = () => generation !== refreshGeneration.current;
     setHistorySynced(false);
+    // Reconciliation reads disk and the edit queue. Never replace the only
+    // copy of a local change with a stale snapshot when either is unwritable.
+    if ((unsavedHistory.current || unsavedEdits.current.length) && !retryPersistence()) return false;
     await flushQueue();
     // Retry pending EDITS before fetching, so an edit made offline
     // lands in cloud and the fetch below returns the edited row
@@ -523,7 +539,7 @@ export function useRepHistory({
       );
 
       const finalReps = [...cloudReps, ...preserved, ...fromQueue];
-      setHistory(finalReps);
+      setHistory(finalReps, { local: preserved.length > 0 || fromQueue.length > 0 });
       // Reconcile landed with a real cloud snapshot — history now
       // includes the cloud's reps. Safe for auto-pin writes.
       setHistorySynced(true);
@@ -531,7 +547,7 @@ export function useRepHistory({
     }
 
     return false;
-  }, [setHistory]);
+  }, [setHistory, retryPersistence]);
 
   useEffect(() => {
     refreshHistory().catch(error => console.warn("Rep sync:", error?.message));
@@ -621,6 +637,7 @@ export function useRepHistory({
     const stagedStatus = moves.size ? stageHandMoves(moves, pending, pendingSlots, next) : null;
     if (stagedStatus === 'failed') {
       setPersistenceStatus(stagedStatus);
+      setPersistenceIssue(unsavedHistory.current || unsavedEdits.current.length ? 'local' : 'hand_move');
       return;
     }
 
@@ -629,14 +646,14 @@ export function useRepHistory({
     const unchanged = selected.filter(r => !moves.has(r));
     if (unchanged.length && Object.keys(fields).length) {
       if (rep) {
-        if (rep.id) enqueueRepUpdate({ kind: "rep", id: rep.id, updates: fields });
+        if (rep.id) unsavedEdits.current.push({ kind: "rep", id: rep.id, updates: fields });
       } else {
         const ids = unchanged.map(r => r.id).filter(Boolean);
-        enqueueRepUpdate({ kind: "session", sessionKey, ids: ids.length ? ids : undefined, updates: fields });
+        unsavedEdits.current.push({ kind: "session", sessionKey, ids: ids.length ? ids : undefined, updates: fields });
       }
     }
     cancelRefresh();
-    setHistory(next, stagedStatus);
+    setHistory(next, { local: true, stagedStatus });
     if (!user) return;
     if (changing.length) {
       const ids = changing.map(r => r.id).filter(Boolean);
@@ -660,7 +677,7 @@ export function useRepHistory({
     // Queue each rep's snapshot with its rating so offline replay cannot apply
     // a new rating without preserving the old load interpretation alongside it.
     for (const { rep, updates } of updatesByKey.values()) {
-      if (rep.id) enqueueRepUpdate({ kind: "rep", id: rep.id, updates });
+      if (rep.id) unsavedEdits.current.push({ kind: "rep", id: rep.id, updates });
     }
     setHistory(h => h.map(r => {
       const edit = updatesByKey.get(repMatchKey(r));
@@ -725,7 +742,7 @@ export function useRepHistory({
     potentiationHistory,
     allHistory: history,
     historySynced,
-    persistenceStatus, retryPersistence,
+    persistenceStatus, persistenceIssue, retryPersistence,
     freshMap, freshMapFp, threeExpPriors,
     addReps, updateRep, deleteRep, updateSession, updateSessionCooked, deleteSession,
     replaceHistory, refreshHistory,

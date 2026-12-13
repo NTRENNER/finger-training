@@ -42,7 +42,7 @@ import {
 
 // App-level hooks (see src/hooks/).
 import { useAuth } from "./hooks/useAuth.js";
-import { downloadHistoryBackup } from './lib/historyPersistence.js';
+import { HistorySaveNotice } from './ui/HistorySaveNotice.jsx';
 import { useRepHistory } from "./hooks/useRepHistory.js";
 import { useDailyState } from "./hooks/useDailyState.js";
 import { useSessionRunner } from "./hooks/useSessionRunner.js";
@@ -285,7 +285,7 @@ export default function App() {
     potentiationHistory,
     allHistory, editableHistory,
     historySynced,
-    persistenceStatus, retryPersistence,
+    persistenceStatus, persistenceIssue, retryPersistence,
     freshMap, threeExpPriors,
     addReps, updateRep, deleteRep, updateSession, updateSessionCooked, deleteSession,
     refreshHistory,
@@ -514,14 +514,8 @@ export default function App() {
         </div>
       </div>
 
-      {persistenceStatus === 'failed' && <div role="alert" style={{ padding: 16, color: C.yellow }}>
-        Your latest workout changes could not be saved on this device. Keep this page open and download a backup before reloading.
-        <Btn small onClick={retryPersistence}>Retry saving</Btn>
-        <Btn small onClick={() => downloadHistoryBackup(allHistory)}>Download backup</Btn>
-      </div>}
-      {persistenceStatus === 'research_trimmed' && <div role="status" style={{ padding: 12, color: C.muted }}>
-        Your workouts are saved. Research details were not saved on this device because storage is full.
-      </div>}
+      <HistorySaveNotice status={persistenceStatus} issue={persistenceIssue}
+        history={allHistory} retry={retryPersistence} />
       {/* Connection + durable local-sync status */}
       {persistenceStatus !== 'failed' && (!isOnline || pendingSyncCount > 0) && (
         <div style={{
