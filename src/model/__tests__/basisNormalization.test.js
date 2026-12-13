@@ -98,8 +98,11 @@ describe('a long history plus one new-basis session', () => {
   });
 
   test('the capacity floor survives the session that used to erase it', () => {
-    const floor = demonstratedCapacityKg(mixed, 'L', 'Micro', 90, null);
+    // Evaluate both histories the day after the switch, before the older
+    // holds age out of the capacity window on the test runner's clock.
+    const asOf = '2026-09-15';
+    const floor = demonstratedCapacityKg(mixed, 'L', 'Micro', 90, asOf);
     expect(floor).toBeGreaterThan(0);
-    expect(floor).toBe(demonstratedCapacityKg(history, 'L', 'Micro', 90, null));
+    expect(floor).toBe(demonstratedCapacityKg(history, 'L', 'Micro', 90, asOf));
   });
 });
