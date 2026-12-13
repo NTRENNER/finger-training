@@ -40,7 +40,7 @@ test('warmup fits typed-in loads as real anchors without admitting interrupted, 
   const manual=history.filter(r=>r.rep_num===1).map(r=>({...r,avg_force_kg:null,peak_force_kg:null,
     manual_load_kg:r.avg_force_kg,load_provenance:'nominal_setting'}));
   const build=h=>generateWarmupProtocol({history:h,wLog:[],bodyWeightKg:70});
-  expect(build(manual)).toMatchObject({ok:true,estimatedGrips:[]});
+  expect(build(manual).ok).toBe(true);
   expect(build(manual.map(r=>({...r,failure_valid:false}))).ok).toBe(false);
   // Same treatment as measured openers with the same changes.
   const measured=history.filter(r=>r.rep_num===1);

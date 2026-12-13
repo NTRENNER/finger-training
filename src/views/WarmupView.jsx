@@ -420,9 +420,6 @@ export function WarmupView({ visible = true, history, bodyWeightKg, tindeq, unit
           {includePeakTest && " Includes your selected single-handed Peak Tests before the Potentiation Pulls."}
           {" Connect the Crusher first; you'll be prompted to swap to the Micro mid-warmup."}
         </div>
-        {protocol.estimatedGrips?.length > 0 && <p role="status" style={{ color: C.yellow }}>
-          {protocol.estimatedGrips.join(" and ")} loads are estimates from manually logged workouts. Adjust them to a comfortable warmup effort.
-        </p>}
         {/* Mode toggle: boulder or route ramp intensity and perfusion duration.
             Persists to LS_WARMUP_MODE_KEY. */}
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>

@@ -389,7 +389,6 @@ export function generateWarmupProtocol({ history, bodyWeightKg, mode = "boulder"
 
   return {
     ok: true,
-    estimatedGrips: [], // No fallback estimates. All fitted grips use the shared curve.
     availablePeakGrips,
     mode,
     bodyWeightKg,
