@@ -143,7 +143,21 @@ The bounds absorb most of the anchor's effect. They moved v4's load on 89 of 190
 
 On the same 159 openers, bounded v4 scored 14.27% and the bounded challenger 12.75% (90th percentile 35.0% and 27.1%). The challenger was better for every athlete but worse on endurance (15.3% against 11.5%, and 8.8 points for the athlete with 20 days). Bounding the loads shrinks the gap from 7 points on raw curves to 1.5.
 
-Where bounded loads miss: all 19 misses over 40% predicted too much force. The bounds raised 14 of them, and 10 were endurance holds. Eight were held more than 1.5 times longer than any earlier hold, where the extrapolation floor keeps the load up by design; those 12 openers averaged 72% error with or without the anchor. On endurance holds, bounding raised the error from 20.2% for the raw curve to 27.8% (weighted by hold). The demonstrated-capacity floor is optimistic by design: it never recommends less than was sustained before, so any day below an earlier best counts as a miss. Post-pilot lead: check that floor at the long end, together with the long-end shape.
+Where bounded loads miss: all 19 misses over 40% predicted too much force. The bounds raised 14 of them, and 10 were endurance holds. Eight were held more than 1.5 times longer than any earlier hold, where the extrapolation floor keeps the load up by design; those 12 openers averaged 72% error with or without the anchor. On holds planned as endurance, bounding raised the error from 20.2% for the raw curve to 27.8% (weighted by hold). The floor check below traces that rise to the extrapolation floor, not the demonstrated-capacity floor.
+
+### Floor check, December 12, 2026
+
+This is a one-off breakdown of the bounded run above, made to test the long-end floor lead. It is exploratory and has no decision rule. It splits each bounded v4 load into the curve, the extrapolation floor, the caps and the demonstrated-capacity floor, at the held duration. A second check covers the 80 openers where the load used was within 5% of v4's bounded recommendation for the planned duration, and asks whether the hold reached the target.
+
+The demonstrated-capacity floor is not a long-end problem. On holds that lasted into endurance it lowered the error slightly (13.5% to 13.2%, weighted by hold). It set the load on only 10 openers that lasted into strength-endurance or endurance (13.6% with it, 12.3% without). The six floor-set long loads that were actually pulled reached their target (median 101%, none under 80%).
+
+The rise on planned-endurance holds came from the extrapolation floor. It occurred on 12 openers from three athletes' first one to four days on a grip, held 1.7 to 5.3 times longer than any earlier hold. The curve alone missed them by 35% and the bounded load by 72%. The extrapolation floor keeps a new athlete's first long holds at a short-hold level. The challenger and the stored forecasts start at five days, so neither covers these openers.
+
+The demonstrated-capacity floor set the load on 56 of 190 openers, all from athletes with five or more earlier days, and 46 of them were short or mid holds. There it scored 23.3% against 22.3% without it. It turned a 5% under-prediction into a 14% over-prediction. It helped when the source hold was under 60 days old (30–60 days: 10.9% against 18.5%). It hurt when the source was in the 60–120-day taper (11 openers, two athletes: 49% against 37%). The rule that revises the floor after three lower sessions never fired on these openers. At the planned duration, short and mid loads set by the floor reached their target less often than loads set by the curve (median 95% against 102%; 35% against 23% under 80%; 17 and 30 openers).
+
+The long-end over-prediction belongs to the curve. Long planned loads that the endurance ceiling or peak cap had already lowered still fell short (median 89% of target, 36% reached, 14 openers). Bounded loads on holds that lasted into endurance predicted 11% more force than was held, on average.
+
+Post-pilot leads, replacing the long-end floor lead above: the long-end shape; the extrapolation floor for athletes new to long holds; and the floor's taper for sources older than 60 days, checked at the planned duration.
 
 ## First historical run, December 12, 2026
 
