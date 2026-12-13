@@ -67,8 +67,8 @@ function support(points, date) {
 
 // Save all six planned bands before selecting the actual workout's band.
 // Same-day repetitions, the opposite hand today and all future rows are absent.
-function forecastsFor(prior, date, scopes) {
-  const predict = makeDay(prior, date);
+function forecastsFor(prior, date, scopes, control) {
+  const predict = makeDay(prior, date, { control });
   const points = by(curveFitReps(prior), r => key(r.grip,r.hand));
   return scopes.map(({grip, hand}) => ({ grip, hand, ...predict(grip, hand),
     ...support(points.get(key(grip,hand)) ?? [], date) }));
@@ -155,7 +155,7 @@ function measure({ r, cohort }, f, athlete) {
 }
 
 // Internal observation data never leaves the aggregate-only CLI.
-export function observe(rows) {
+export function observe(rows, { control } = {}) {
   const groups = partition(rows), observations = [], exclusions = {};
   for (const [athlete, group] of groups.entries()) {
     const history = clean(group, exclusions);
@@ -163,7 +163,7 @@ export function observe(rows) {
     for (const [date, today] of by(history, r => r.date)) {
       const targets = eligible(today, exclusions);
       if (targets.length) {
-        const forecasts = forecastsFor(prior,date,targets.map(t => t.r));
+        const forecasts = forecastsFor(prior,date,targets.map(t => t.r),control);
         const index = new Map(forecasts.map(f => [key(f.grip,f.hand), f]));
         for (const item of targets) observations.push(measure(item,index.get(key(item.r.grip,item.r.hand)),athlete));
       }

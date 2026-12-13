@@ -1,10 +1,16 @@
-// Offline only. Both arms use the same production fit, hand adjustment and
-// latest-opener anchor. Only the grip prior differs.
+// Offline only. The default control uses the same production fit, hand
+// adjustment and latest-opener anchor as v4. Only the grip prior differs.
+// The challenger controls are the app's background experiment
+// (established-recent-v2), built as predictionTracking builds it.
 import { buildThreeExpPriors, CURVE_MODEL_VERSION, POPULATION_SHAPE_AMPS,
   predForceThreeExp, THREE_EXP_TAUS } from '../../src/model/threeExp.js';
 import { curveFitReps, effectiveLoad } from '../../src/model/load.js';
 import { isPotentiationMeasurement } from '../../src/model/potentiationRfd.js';
 import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
+import { buildAdaptiveCapacity } from '../../src/model/adaptiveCapacityExperiment.js';
+import { adaptiveShadowForce } from '../../src/model/adaptivePrediction.js';
+
+export const CONTROLS = ['fixed_shape', 'challenger', 'established'];
 
 const positive = x => Number.isFinite(x) && x > 0;
 const validDay = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s)
@@ -33,7 +39,22 @@ function fixedShapePriors(training, incumbent) {
 // One athlete's prepared rows, on their recorded local calendar. Cut off
 // every dependency before fitting. The caller may reuse the returned lookup
 // for both hands and multiple grips on the same day.
-export function makeDay(history, date) {
+// Match adaptivePrediction.buildAdaptiveShadow's curve. Its loads, bounds
+// and floor replay set no forecast, so they are skipped here.
+function challengerCurve(training, grip, hand, date, control) {
+  let model = null;
+  try { model = buildAdaptiveCapacity(training, hand, grip, date); } catch { return null; }
+  if (!model) return null;
+  const duration_basis = model.openers.every(r => r.force_recording?.basis === 'target_acquired'
+    && !r.force_recording?.interval_basis_applied) ? 'target_acquired' : 'legacy_elapsed';
+  const shared = { duration_basis, source_days: model.days };
+  return Object.freeze(control === 'established'
+    ? { ...shared, amps: Object.freeze([...model.established]), scale: 1, taus: Object.freeze([...THREE_EXP_TAUS]) }
+    : { ...shared, times: Object.freeze([...model.times]), forces: Object.freeze([...model.forces]) });
+}
+
+export function makeDay(history, date, { control: arm = 'fixed_shape' } = {}) {
+  if (!CONTROLS.includes(arm)) throw new Error('Unknown control.');
   if (CURVE_MODEL_VERSION !== 4) throw new Error('This experiment requires curve v4.');
   if (!validDay(date)) throw new Error('Expected a valid YYYY-MM-DD forecast date.');
   const training = history.filter(r => validDay(r?.date) && r.date < date && !isPotentiationMeasurement(r));
@@ -46,7 +67,7 @@ export function makeDay(history, date) {
   // on all training rows, even if an earlier session has no valid opener.
   const freshMap = buildFreshLoadMap(training);
   const v4 = buildThreeExpPriors(training);
-  const control = fixedShapePriors(training, v4);
+  const control = arm === 'fixed_shape' ? fixedShapePriors(training, v4) : null;
   function snapshot(grip, hand, priors) {
     if (!priors.has(grip)) return null;
     // A fixed probe asks for the full curve. The measured duration is never
@@ -59,7 +80,7 @@ export function makeDay(history, date) {
   }
   return (grip, hand) => Object.freeze({
     v4: snapshot(grip, hand, v4),
-    control: snapshot(grip, hand, control),
+    control: control ? snapshot(grip, hand, control) : challengerCurve(training, grip, hand, date, arm),
   });
 }
 
@@ -68,7 +89,13 @@ export function makeForecast(history, date, grip, hand) {
 }
 
 export function forceAt(curve, seconds) {
-  if (!positive(curve?.scale) || !Number.isFinite(seconds) || seconds < 1 || seconds > 600) return null;
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 600) return null;
+  // A challenger grid is read exactly as the app scores it.
+  if (Array.isArray(curve?.times)) {
+    const kg = adaptiveShadowForce({ status: 'ready', times: curve.times, forces: curve.forces }, seconds);
+    return positive(kg) ? kg : null;
+  }
+  if (!positive(curve?.scale)) return null;
   const { amps, taus = THREE_EXP_TAUS } = curve;
   if (!Array.isArray(amps) || amps.length !== 3 || !amps.every(a => Number.isFinite(a) && a >= 0)
     || !Array.isArray(taus) || taus.length !== 3 || !taus.every(positive)) return null;

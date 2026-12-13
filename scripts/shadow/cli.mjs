@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url';
 import { observe, partition } from './study.mjs';
 import { stability } from './stability.mjs';
 import { report } from './report.mjs';
+import { CONTROLS } from './curves.mjs';
 import { scoreForecasts } from './forecasts.mjs';
 
-const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] | stability EXPORT YYYY-MM-DD | forecasts EXPORT [--single-athlete]';
+const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] [--control fixed_shape|challenger|established]'
+  + ' | stability EXPORT YYYY-MM-DD | forecasts EXPORT [--single-athlete]';
 
 function main([action, file, ...args]) {
   if (!file || !['replay','stability','forecasts'].includes(action)) throw Error(usage);
@@ -15,9 +17,12 @@ function main([action, file, ...args]) {
   const rows = Array.isArray(input) ? input : input?.reps;
   if (!Array.isArray(rows) || !rows.length) throw Error(usage);
   if (action === 'replay') {
-    if (!args.length && rows.every(r => r?.user_id != null)) return report(observe(rows));
-    if (args.length === 1 && args[0] === '--single-athlete' && partition(rows).length === 1) return report(observe(rows));
-    throw Error(usage);
+    const single = args.includes('--single-athlete'), at = args.indexOf('--control');
+    const control = at >= 0 ? args[at + 1] : null;
+    if (args.length !== Number(single) + (at >= 0 ? 2 : 0) || (at >= 0 && !CONTROLS.includes(control))) throw Error(usage);
+    if (single ? partition(rows).length !== 1 : !rows.every(r => r?.user_id != null)) throw Error(usage);
+    const arm = control === 'fixed_shape' ? null : control;
+    return report(observe(rows, { control: arm ?? undefined }), 'historical_replay', arm);
   }
   if (action === 'forecasts') {
     if (!args.length && rows.every(r => r?.user_id != null)) return scoreForecasts(rows);

@@ -58,6 +58,23 @@ Of 222 opener forecasts from six accounts, September 26 to December 11, 154 were
 
 Checked separately: the challenger was better for each athlete (1.4 to 5.1 percentage points), in both halves of the period (5.6 and 2.7 points) and with any one athlete omitted (2.3 to 5.1 points). Almost all of the gain comes from its established curve, a recency-weighted fit of all fresh openers, not from the recent-performance adjustment. The app curve rescales to the most recent opener instead. The app curve in these records is not v4: 36 forecasts came from unversioned builds before November 1 (23.0% error), 112 from v1 (13.1%) and six from v3. v4 forecasts start December 12. This is a lead for the post-pilot review, not a decision: replay the challenger against v4 on history, and keep collecting forecasts against v4.
 
+## Challenger replay
+
+`replay EXPORT --control challenger` swaps the fixed grip shape for the app's background challenger (`established-recent-v2`), built exactly as the app builds it before each opener; `--control established` uses its established curve alone. v4, the openers, the measures and the reports are unchanged. The challenger needs five earlier days, so openers with fewer are reported as missing a curve. This history has already been looked at (see adaptive-capacity-experiment.md), so the replay is exploratory. Apply hypothesis 3's rule: lower mean error, no worse 90th percentile, no band harm above one point for an athlete with 20 scored days. Mixed results keep v4.
+
+### First run, December 12, 2026
+
+The replay rebuilt 151 of 163 stored challenger curves to floating-point precision and 8 more within 0.5%. On the 148 openers both scored, it reproduced the stored errors (app curve and v4 16.0%, challenger 12.0%). Pooled export through December 10: 201 verified openers, 161 with both curves, three athletes over 49 athlete-days. v4 had a curve for 29 openers the challenger couldn't cover.
+
+| Measure | v4 | Challenger | Established curve alone |
+|---|---:|---:|---:|
+| Mean absolute percentage force error | 21.26% | 14.26% | 14.38% |
+| 90th percentile | 38.32% | 29.37% | 29.40% |
+| Share over 20% | 38.2% | 21.4% | 21.4% |
+| Mean absolute time error at comparable recorded loads, 138 holds | 44.7 s | 34.5 s | 34.6 s |
+
+Checked separately: the challenger's advantage was 5.2 to 10.2 points for each athlete and 5.3 to 9.1 with any one omitted, but 12.5 points in the first half of the period and 2.9 in the second. It came from short and mid holds, most of all on Micro (2 misses over 30% against 13). On Crusher both had 10 misses over 30%. In the endurance band it was worse for two of three athletes (3.4 and 3.6 points; 90th percentile 41% against 31%), and both curves predicted more force than was held on long holds. The band-harm check flags the athlete with 20 scored days, so the result is mixed: keep v4. The lead for after the pilot is narrower than a swap: v4's rescaling to the latest opener costs accuracy on short and mid holds, while the long end needs its own fix.
+
 ## First historical run, December 12, 2026
 
 Based on v4 at 7f3636c and the rules above. The read-only extract covers six accounts through December 11, with identifiers replaced before analysis. Of 207 verified eligible openers, 196 had both curves, from five athletes over 59 athlete-days. Eleven had no prior training day for that grip and hand. The 126 paired legacy observations and eight manual timing checks were analyzed separately. The eligibility rules and day weighting differ from the earlier 423-opener roadmap comparison.

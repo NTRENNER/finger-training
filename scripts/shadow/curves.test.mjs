@@ -4,6 +4,7 @@ import { makeDay, makeForecast, forceAt, timeAt } from './curves.mjs';
 import { buildThreeExpPriors, POPULATION_SHAPE_AMPS, predForceThreeExp, THREE_EXP_TAUS } from '../../src/model/threeExp.js';
 import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
 import { buildPredictionModels } from '../../src/model/predictionTracking.js';
+import { adaptiveShadowForce } from '../../src/model/adaptivePrediction.js';
 
 const day = '2026-12-12';
 function opener(i, hand, seconds, kg, extra = {}) {
@@ -104,4 +105,25 @@ test('time inversion uses the serialized curve and declines unsupported loads', 
   }
   assert.equal(forceAt(null, 70), null);
   assert.equal(timeAt(null, 20), null);
+});
+
+test('the challenger controls match the curve the app freezes for established-recent-v2', () => {
+  const history = [[1, 20, 24], [2, 45, 19], [3, 70, 16], [4, 110, 13], [6, 150, 11], [7, 200, 9.5], [9, 60, 17.5]]
+    .flatMap(([i, s, kg]) => [opener(i, 'L', s, kg), opener(i, 'R', s * 1.1, kg * 0.95)]);
+  const { adaptive } = buildPredictionModels(history, 'Micro', 'L', 70, { referenceDate: day });
+  assert.equal(adaptive.status, 'ready');
+  const challenger = makeDay(history, day, { control: 'challenger' })('Micro', 'L').control;
+  const established = makeDay(history, day, { control: 'established' })('Micro', 'L').control;
+  assert.deepEqual([...challenger.times], adaptive.times);
+  assert.deepEqual([...challenger.forces], adaptive.forces);
+  assert.deepEqual([...established.amps], adaptive.established_amps);
+  for (const c of [challenger, established]) assert.equal(c.duration_basis, adaptive.duration_basis);
+  for (const t of [5, 33, 70, 117.5, 220, 600]) {
+    assert.equal(forceAt(challenger, t), adaptiveShadowForce(adaptive, t));
+    assert.ok(Math.abs(forceAt(established, t) - predForceThreeExp(adaptive.established_amps, t)) < 1e-12);
+    assert.ok(Math.abs(timeAt(challenger, forceAt(challenger, t)) - t) < 1e-6);
+  }
+  // Fewer than five earlier days: the app has no challenger, so neither does the replay.
+  assert.equal(makeDay(history.filter(r => r.date < '2026-12-04'), day, { control: 'challenger' })('Micro', 'L').control, null);
+  assert.throws(() => makeDay(history, day, { control: 'other' }), /Unknown control/);
 });
