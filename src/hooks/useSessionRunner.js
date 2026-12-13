@@ -60,7 +60,8 @@ import { zoneOf } from "../model/zones.js";
 // post-hoc by the freshMap builder.
 import {
   isShortfall,
-  estimateRefWeight,
+  limitPlannedLoad,
+  plannedLoadBounds,
   prescription,
   suggestWeight,
 } from "../model/prescription.js";
@@ -74,7 +75,7 @@ import { buildMixedLoadModel, prepareMixedPrediction, completeMixedPrediction } 
 import { mixedReadinessModel, prepareAdaptiveMixedPrediction, mixedLoadProtocolFields } from '../model/mixedLoadPrescription.js';
 import { MAX_TEST_ATTEMPTS, MAX_TEST_REST_S, MAX_TEST_TARGET_S } from '../model/peakForce.js';
 import { MIXED_DOMAIN_ID, MIXED_DOMAIN_REST_S, mixedDomainSteps, validMixedDomainPlan } from '../model/mixedDomain.js';
-import { PLAN_DEFAULTS } from "../lib/sessionConfig.js";
+import { PLAN_DEFAULTS, isCurrentPlan } from "../lib/sessionConfig.js";
 
 // Manual-timing offset (June 2026): non-Tindeq users tap Done a beat
 // after they actually fail. When they opt in at session start, they
@@ -212,25 +213,14 @@ export function useSessionRunner({
   // through model/levels.js for any future runtime feature that needs it.)
 
   // ── Start session ──────────────────────────────────────
-  // refWeights drives the in-workout "Rep 1 suggested weight" display
-  // and the weight that gets recorded against each rep. Same prescription
-  // chain as the Setup card's "Train at" cell — single unified call to
-  // prescription() which internally walks anchored-curve → unanchored-curve
-  // → anchored-linear → historical, returning whichever path has data.
-  // Optional `override` config lets a caller launch a session with a
-  // config distinct from the live setup state — used by the Peak Test
-  // launcher (SetupView), which starts a target-less 3s max preset that
-  // must NOT be clobbered by the SessionPlanCard's onApplyPlan. When an
-  // override is passed we also setConfig(override) so every downstream
-  // reader (handleRepDone stamps target_duration from config) sees it.
-  // Anything without a .grip (e.g. a click event from onClick={onStart})
-  // is ignored, so the plain Start button keeps working unchanged.
-  const startSession = useCallback((override) => {
-    let cfg = (override && override.grip) ? override : config;
-    // A plan belongs to the grip it was made for. One left over from another
-    // grip (its decision names that grip) starts as a fresh session instead.
-    if (cfg.decision?.grip && cfg.decision.grip !== cfg.grip) cfg = { ...cfg, ...PLAN_DEFAULTS };
+  // The card supplies the selection and its in-memory context. Validate
+  // before touching any session state. A stale preview goes back to Setup
+  // for review. Direct callers (including peak tests) may also pass a preset.
+  const startSession = useCallback((override, pending) => {
+    let cfg = override?.grip ? override : config;
     const startedDay = today();
+    if (pending && !isCurrentPlan(pending, cfg, history, startedDay)) return false;
+    if (cfg.decision?.grip && cfg.decision.grip !== cfg.grip) cfg = { ...cfg, ...PLAN_DEFAULTS };
     // Recheck at start: an old preview or restored config cannot bypass access.
     if ((cfg.mixedDomainPlan || cfg.volumePlan) && !betaEligibility(history, startedDay, cfg.grip).eligible) return false;
     const volumePlan = !cfg.mixedDomainPlan && !cfg.peakTest
@@ -239,48 +229,65 @@ export function useSessionRunner({
       : Number.isInteger(cfg.plannedSets) ? Math.max(1, Math.min(MAX_OPTIONAL_SETS, cfg.plannedSets)) : 1 };
     if (cfg.peakTest && !cfg.mixedDomainPlan) {
       cfg = { ...cfg, goal: 'max_strength', targetTime: MAX_TEST_TARGET_S,
-        repsPerSet: MAX_TEST_ATTEMPTS, restTime: MAX_TEST_REST_S, ladderLoadByHand: null };
+        repsPerSet: MAX_TEST_ATTEMPTS, restTime: MAX_TEST_REST_S,
+        ladderLoadByHand: null, plannedLoadByHand: null };
     }
     if (cfg.mixedDomainPlan) {
       const hands = cfg.hand === 'Both' ? ['L', 'R'] : [cfg.hand];
-      if (!validMixedDomainPlan(cfg.mixedDomainPlan, hands)) return;
+      if (!validMixedDomainPlan(cfg.mixedDomainPlan, hands)) return false;
       const plan = JSON.parse(JSON.stringify(cfg.mixedDomainPlan));
+      // Adaptive targets can only decrease these frozen references.
+      for (const step of plan.steps) {
+        for (const h of hands) {
+          const kg = step.loadByHand[h];
+          const base = limitPlannedLoad(kg, plannedLoadBounds(history, h, cfg.grip, step.targetTime));
+          if (!base || (pending && base !== kg)) return false;
+          step.loadByHand[h] = base;
+        }
+      }
       cfg = { ...cfg, peakTest: false, mixedDomainPlan: plan, goal: plan.steps[0].zone,
         targetTime: plan.steps[0].targetTime, repsPerSet: 5, restTime: MIXED_DOMAIN_REST_S,
         ladderLoadByHand: null, plannedLoadByHand: plan.steps[0].loadByHand };
     }
+    // A missing hand is part of the displayed plan. Never turn a dash
+    // into a prescription on Start. A direct preset with no plan can use
+    // the same qualified prescription chain as the card.
+    const selection = cfg.ladderLoadByHand ?? cfg.plannedLoadByHand;
+    const needsPrescription = !pending && !selection && !cfg.decision && !cfg.peakTest;
+    const adjustment = sessionAdjustment(cfg.cooked, cfg.adjustLoadForFatigue === true);
+    const fatigueMod = adjustment.applied_multiplier;
+    const rw = {};
+    const originalLoads = {};
+    for (const h of ["L", "R"]) {
+      const kg = needsPrescription
+        ? prescription(history, h, cfg.grip, cfg.targetTime, { freshMap, threeExpPriors })?.value
+        : selection?.[h];
+      const bounds = kg > 0 ? plannedLoadBounds(history, h, cfg.grip, cfg.targetTime) : null;
+      const base = limitPlannedLoad(kg, bounds);
+      if (pending && base !== (kg ?? null)) return false;
+      if (base != null) originalLoads[h] = base;
+      rw[h] = base == null ? null : limitPlannedLoad(base * fatigueMod, bounds);
+    }
+    const startLoads = byHand => Object.fromEntries(['L', 'R']
+      .filter(h => byHand[h] > 0).map(h => [h, Math.round(byHand[h] * 10) / 10]));
+    // Direct presets are checked too. Keep their selection, the frozen
+    // decision and the prescription in agreement if a ceiling intervened.
+    if (!pending && selection) {
+      const field = cfg.ladderLoadByHand ? 'ladderLoadByHand' : 'plannedLoadByHand';
+      cfg = { ...cfg, [field]: originalLoads };
+      if (cfg.decision?.selected) {
+        cfg.decision = { ...cfg.decision,
+          selected: { ...cfg.decision.selected, load_by_hand: startLoads(originalLoads) } };
+      }
+    }
     volumePlanRef.current = volumePlan;
+    sessionAdjustmentRef.current = adjustment;
     lastActivityByHandRef.current = {};
     setSetRestStartedAtMs(null);
     setSetRestHand(null);
     setSetRestSource(null);
     setConfig(cfg);
     const sid = uid();
-    const rw = {};
-    const originalLoads = {};
-    // Cookedness scale-down at the published fixed rate. 1.0 when
-    // cooked is null/0 — see model/cookedScaling.js.
-    const adjustment = sessionAdjustment(cfg.cooked, cfg.adjustLoadForFatigue === true);
-    sessionAdjustmentRef.current = adjustment;
-    const fatigueMod = adjustment.applied_multiplier;
-    ["L", "R"].forEach(h => {
-      // Density-ladder pin (see model/densityLadder.js + SessionPlanCard):
-      // for repeat (grip, zone) sessions the plan carries the previous
-      // session's fresh-equivalent load — "same weight, more reps" only
-      // holds if we DON'T re-prescribe from the (still-learning) curve.
-      // Today's cooked multiplier still applies, same as the curve path.
-      const pinned =
-        cfg.ladderLoadByHand?.[h] ?? cfg.plannedLoadByHand?.[h];
-      const base = pinned > 0
-        ? pinned
-        : (() => {
-            const p = prescription(history, h, cfg.grip, cfg.targetTime,
-              { freshMap, threeExpPriors });
-            return p ? p.value : estimateRefWeight(history, h, cfg.grip, cfg.targetTime);
-          })();
-      originalLoads[h] = base;
-      rw[h] = base != null ? base * fatigueMod : base;
-    });
     // Freeze what this ordinary session intended before any outcomes arrive.
     // Optional sets retain the same plan; edits to actual reps cannot rewrite it.
     sessionPrescriptionRef.current = !cfg.mixedDomainPlan && !cfg.peakTest
@@ -308,8 +315,6 @@ export function useSessionRunner({
     const startedAt = nowISO();
     // Freeze the plan card's decision record (model/decisionLog.js) with the
     // loads this session actually started from. Copied onto every rep.
-    const startLoads = byHand => Object.fromEntries(['L', 'R']
-      .filter(h => byHand[h] > 0).map(h => [h, Math.round(byHand[h] * 10) / 10]));
     sessionDecisionRef.current = cfg.decision ? JSON.parse(JSON.stringify({
       ...cfg.decision, started_at: startedAt, session_date: startedDay, hand_mode: cfg.hand,
       base_load_by_hand: startLoads(originalLoads), applied_load_by_hand: startLoads(rw),

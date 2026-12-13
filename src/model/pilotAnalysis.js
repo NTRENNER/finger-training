@@ -3,21 +3,26 @@
 // athlete's exported records: reps (training holds and Peak Tests), climbing
 // activities and support workouts. Offline and descriptive: nothing here is
 // stored or shown in the app, and results are reported as aggregates.
-import { effectiveLoad, freshFitReps } from './load.js';
+import { effectiveLoad, freshFitReps, sane } from './load.js';
 import {
   computeBalancedCurveScore, CURVE_MODEL_VERSION, fitThreeExpAmps, predForceThreeExp, THREE_EXP_LAMBDA_DEFAULT,
 } from './threeExp.js';
-import { isPeakMeasurement, isValidPeakMeasurement } from './peakTest.js';
+import { firstSessionEvidence } from './firstSessionEvidence.js';
+import { fingerRepWork } from './fingerTrainingLoad.js';
+import { isPeakMeasurement } from './peakTest.js';
+import { isManualHistoryEntry } from './historyEntry.js';
 import { isPotentiationMeasurement } from './potentiationRfd.js';
 import { sessionFatigueDetail } from './climbingFatigue.js';
-import { comparableCapacityHistory, isCapacityEvidenceRep } from './forceRecording.js';
+import { comparableCapacityHistory, isCapacityEvidenceRep, loadProvenance } from './forceRecording.js';
 import { MAX_STRENGTH_MAX, zoneOf } from './zones.js';
-import { pilotBlockComparison } from './pilotBlockComparison.js';
+import { isWarmupPeak, pilotBlockComparison, windowStatus } from './pilotBlockComparison.js';
 import { EMPHASIS_PILOTS } from './emphasisPilot.js';
 
 // v2 (2026-11-30): adds the post-pilot opener-rule check; standard results unchanged.
 // v3: inclusive as-of cutoff and a separately labeled block comparison.
-export const PILOT_ANALYSIS_VERSION = 3;
+// v4: protocol-v1 eligibility, closed-window estimates and explicit comparators.
+export const PILOT_ANALYSIS_VERSION = 4;
+export const MATCHED_FORCE_TOLERANCE = 0.05;
 // Opener rules agreed for after the pilot (docs/model-roadmap.md). Reported
 // beside the standard results as a check; the app does not use them.
 //   A later session on the same grip and hand counts as fresh when it starts
@@ -61,13 +66,42 @@ export function pilotWindows(pilot = EMPHASIS_PILOTS['emphasis-2026-11']) {
   ];
 }
 
+// Compare the reported, rounded coefficients without depending on the
+// order of keys in archived JSON. Empty fits cannot verify a benchmark.
+function matchesArchive(archive, cutoff, curves) {
+  if (archive?.cutoff !== cutoff || (archive.protocol_curve_version ?? archive.curve_version) !== 1) return false;
+  const sameKeys = (a, b) => b && typeof b === 'object' && !Array.isArray(b)
+    && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k));
+  if (!Object.keys(curves).length || !sameKeys(curves, archive.curves)) return false;
+  for (const [grip, hands] of Object.entries(curves)) {
+    const archived = archive.curves[grip];
+    if (!sameKeys(hands, archived)) return false;
+    for (const [hand, c] of Object.entries(hands)) {
+      const prior = archived[hand];
+      if (prior?.n !== c.n || prior.days !== c.days || prior.balanced_kg !== c.balanced_kg
+        || !Array.isArray(prior.amps) || prior.amps.length !== c.amps.length
+        || c.amps.some((a, i) => a !== prior.amps[i])) return false;
+    }
+  }
+  return true;
+}
+
 // The frozen yardstick: per grip and hand, the curve fitted on every fresh
 // opener before the pilot (curve model v1), shrunk toward the grip's pooled
 // curve the way the app's per-hand fits are. Fixed for the whole pilot, so
 // its own shape errors cancel when one duration is compared over time.
-export function frozenYardstick(reps, cutoff) {
-  const openers = freshFitReps((reps || []).filter(r => r.date && r.date < cutoff && isTrainingHold(r)))
-    .filter(usableOpener);
+export function frozenYardstick(reps, cutoff, archive) {
+  // At 84c1000 typed and accepted plans counted for session ordering, but
+  // were ineligible for both interval conversion and the fit. Keep legacy
+  // estimates eligible. This exception applies only to the frozen reference.
+  const history = (reps || []).filter(r => r.date && r.date < cutoff && isTrainingHold(r))
+    .map(r => ['nominal_setting', 'prescription_only'].includes(loadProvenance(r))
+      ? { ...r, force_recording: { ...r.force_recording, capacity_eligible: false } } : r);
+  const sessionOrder = firstSessionEvidence(history);
+  const uncertain = new Set(history.filter(r => sessionOrder(r) === 'unknown'
+    && (r.set_num ?? 1) === 1 && (r.rep_num ?? 1) === 1 && isCapacityEvidenceRep(r) && usableOpener(r))
+    .map(r => JSON.stringify([r.date, r.grip, r.hand])));
+  const openers = freshFitReps(history).filter(usableOpener);
   const curves = {};
   const grips = [...new Set(openers.map(r => r.grip))];
   for (const grip of grips) {
@@ -84,7 +118,10 @@ export function frozenYardstick(reps, cutoff) {
         balanced_kg: r3(computeBalancedCurveScore(amps)) };
     }
   }
-  return { version: PILOT_ANALYSIS_VERSION, protocol_curve_version: 1, curve_version: CURVE_MODEL_VERSION, cutoff, curves };
+  if (archive !== undefined && !matchesArchive(archive, cutoff, curves))
+    throw new Error('Cannot verify the pre-pilot yardstick. Check the export, cutoff and archived fit before comparing.');
+  return { version: PILOT_ANALYSIS_VERSION, protocol_curve_version: 1, curve_version: CURVE_MODEL_VERSION, cutoff, curves,
+    eligibility_revision: '84c1000', uncertain_hand_days: uncertain.size, archive: archive === undefined ? 'not_supplied' : 'verified' };
 }
 
 // Every fresh opener scored against the yardstick: the load held as a
@@ -196,9 +233,11 @@ export function trendChange(rows, window, { groupOf = r => `${r.grip}|${r.hand}`
   boots = 1000, seed = 7 } = {}) {
   const inWindow = rows.filter(r => within(r.date, window));
   const x = r => dayIndex(r.date) - dayIndex(window.start);
-  const days = [...new Set(inWindow.map(r => r.date))];
+  const days = [...new Set(inWindow.map(r => r.date))].sort();
+  const span = { n: inWindow.length, days: days.length, observed_from: days[0] ?? null, observed_to: days.at(-1) ?? null };
+  if (days.length < 3 || (window.status && window.status !== 'closed')) return { ...span, change: null };
   const slope = withinSlope(inWindow, groupOf, x, y);
-  if (days.length < 3 || slope == null) return { n: inWindow.length, days: days.length, change: null };
+  if (slope == null) return { ...span, change: null };
   const length = dayIndex(window.end) - dayIndex(window.start);
   const random = seededRandom(seed);
   const sample = [];
@@ -209,7 +248,7 @@ export function trendChange(rows, window, { groupOf = r => `${r.grip}|${r.hand}`
     if (s != null) sample.push(s * length);
   }
   sample.sort((a, b) => a - b);
-  return { n: inWindow.length, days: days.length, change: r3(pct(slope * length)),
+  return { ...span, change: r3(pct(slope * length)),
     low: sample.length ? r3(pct(sample[Math.floor(sample.length * 0.05)])) : null,
     high: sample.length ? r3(pct(sample[Math.floor(sample.length * 0.95) - 1])) : null };
 }
@@ -233,7 +272,7 @@ export function endChanges(residuals, windows) {
 // measurement of peak force.
 export function peakChanges(reps, windows) {
   const best = new Map();
-  for (const r of (reps || []).filter(isValidPeakMeasurement)) {
+  for (const r of (reps || []).filter(isWarmupPeak)) {
     const key = `${r.grip}|${r.hand}|${r.date}`;
     if (!(best.get(key)?.peak_force_kg >= r.peak_force_kg)) best.set(key, r);
   }
@@ -246,17 +285,22 @@ export function peakChanges(reps, windows) {
   }]));
 }
 
-// Model-free check: openers repeated at the same grip, hand, target and
-// prescribed load within a window; change in first-rep hold time.
-export function fixedLoadRepeats(reps, windows) {
-  const openers = freshFitReps((reps || []).filter(isTrainingHold)).filter(r => r.actual_time_s > 0);
+// A repeated target is descriptive. Only call it a fixed-load check when
+// measured forces agree with each other and the plan on the same setup.
+export function repeatedPrescriptions(reps, windows) {
+  const openers = freshFitReps((reps || []).filter(isTrainingHold))
+    .filter(r => r.actual_time_s > 0 && r.target_duration > 0 && !isManualHistoryEntry(r));
+  const measured = r => ['measured_force', 'legacy_measured'].includes(loadProvenance(r)) ? sane(r.avg_force_kg) : null;
+  const endpoint = r => ({ date: r.date, t_s: r3(r.actual_time_s), measured_kg: r3(measured(r)),
+    overridden: r.force_recording?.decision?.overridden ?? null });
+  const close = (value, reference) => Math.abs(value - reference) <= MATCHED_FORCE_TOLERANCE * reference;
   const out = [];
   for (const w of windows) {
     const groups = new Map();
     for (const r of openers.filter(r => within(r.date, w))) {
-      const load = Number(r.prescribed_load_kg);
-      if (!(load > 0)) continue;
-      const key = `${r.grip}|${r.hand}|${r.target_duration}|${load.toFixed(1)}`;
+      const load = sane(r.prescribed_load_kg);
+      if (!load) continue;
+      const key = JSON.stringify([r.grip, r.hand, Number(r.target_duration), load]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(r);
     }
@@ -264,13 +308,21 @@ export function fixedLoadRepeats(reps, windows) {
       const dates = [...new Set(rows.map(r => r.date))].sort();
       if (dates.length < 2) continue;
       const first = rows.find(r => r.date === dates[0]), last = rows.find(r => r.date === dates.at(-1));
-      const [grip, hand, target, load] = key.split('|');
-      out.push({ window: w.id, grip, hand, target_s: Number(target), load_kg: Number(load),
-        first: { date: first.date, t_s: r3(first.actual_time_s) }, last: { date: last.date, t_s: r3(last.actual_time_s) },
+      const [grip, hand, target, load] = JSON.parse(key);
+      const a = measured(first), b = measured(last);
+      const matched = a != null && b != null && close(a, load) && close(b, load) && close(b, a)
+        && (first.setup_id ?? null) === (last.setup_id ?? null)
+        && !first.force_recording?.decision?.overridden && !last.force_recording?.decision?.overridden;
+      out.push({ window: w.id, grip, hand, target_s: target, load_kg: load, matched_force: matched,
+        first: endpoint(first), last: endpoint(last),
         change: r3(last.actual_time_s / first.actual_time_s - 1) });
     }
   }
   return out;
+}
+
+export function fixedLoadRepeats(reps, windows) {
+  return repeatedPrescriptions(reps, windows).filter(row => row.matched_force);
 }
 
 // Whole-curve score per window: each grip and hand refitted on the window's
@@ -280,6 +332,10 @@ export function balancedScores(reps, yardstick, windows, { openers: given = null
   const out = {};
   for (const w of windows) {
     const parts = [];
+    if (w.status && w.status !== 'closed') {
+      out[w.id] = { change: null, parts };
+      continue;
+    }
     for (const [grip, hands] of Object.entries(yardstick.curves)) {
       for (const [hand, curve] of Object.entries(hands)) {
         const pts = openers.filter(r => r.grip === grip && r.hand === hand && within(r.date, w))
@@ -296,25 +352,64 @@ export function balancedScores(reps, yardstick, windows, { openers: given = null
   return out;
 }
 
+// Legacy rows without either session identifier are grouped once per
+// grip-day. Never count separate hands of one workout as two sessions.
+const sessionKey = r => JSON.stringify([r.date, r.grip, r.session_id || r.session_started_at || null]);
+const gripDayKey = r => JSON.stringify([r.date, r.grip]);
+const exposureHold = r => isTrainingHold(r) && r.failure_valid !== false && r.actual_time_s > 0;
+
+function decisionCounts(reps, windows) {
+  const holds = reps.filter(exposureHold);
+  return Object.fromEntries(windows.map(w => {
+    const sessions = new Map(), gripDays = new Set();
+    for (const r of holds.filter(r => within(r.date, w))) {
+      gripDays.add(gripDayKey(r));
+      const key = sessionKey(r);
+      sessions.set(key, sessions.get(key) ?? r.force_recording?.decision);
+    }
+    const versions = { curve: {}, progression: {}, recommender: {} };
+    const counts = { sessions: sessions.size, grip_days: gripDays.size, overrides: 0, missing_decisions: 0,
+      ladder_floor_sessions: 0, versions };
+    for (const d of sessions.values()) {
+      if (!d) counts.missing_decisions++;
+      if (d?.overridden === true) counts.overrides++;
+      if (Object.keys(d?.constraints?.floored_by_hand ?? {}).length) counts.ladder_floor_sessions++;
+      for (const [name, histogram] of Object.entries(versions)) {
+        const v = d?.versions?.[name] ?? 'unknown';
+        histogram[v] = (histogram[v] ?? 0) + 1;
+      }
+    }
+    return [w.id, counts];
+  }));
+}
+
+// Keep the protocol's original time-only treatment for ordinary missing
+// loads. Retained attempts use the same accounting as weekly training load.
+const exposureWork = r => fingerRepWork(r) ?? { tutS: r.actual_time_s, volumeKgS: 0 };
+
 // Training exposure per window and grip: all qualifying holds, later reps
 // included, by domain, with time under tension and load × duration.
 export function trainingExposure(reps, windows) {
-  const holds = (reps || []).filter(r => isTrainingHold(r) && r.failure_valid !== false && r.actual_time_s > 0);
+  const holds = (reps || []).filter(exposureHold);
   const out = {};
   for (const w of windows) {
     out[w.id] = {};
     for (const r of holds.filter(r => within(r.date, w))) {
-      const g = (out[w.id][r.grip] ||= { sessions: new Set(), holds: 0, long_end_holds: 0, by_domain: {}, tut_s: 0, load_time_kg_s: 0 });
-      g.sessions.add(r.date);
+      const g = (out[w.id][r.grip] ||= { sessions: new Set(), grip_days: new Set(), holds: 0, long_end_holds: 0,
+        by_domain: {}, tut_s: 0, load_time_kg_s: 0 });
+      g.sessions.add(sessionKey(r));
+      g.grip_days.add(r.date);
       g.holds++;
       if (r.target_duration >= LONG_END_S) g.long_end_holds++;
       const domain = zoneOf(r.target_duration);
       g.by_domain[domain] = (g.by_domain[domain] || 0) + 1;
-      g.tut_s += r.actual_time_s;
-      g.load_time_kg_s += effectiveLoad(r) * r.actual_time_s;
+      const work = exposureWork(r);
+      g.tut_s += work.tutS;
+      g.load_time_kg_s += work.volumeKgS;
     }
     for (const g of Object.values(out[w.id])) {
       g.sessions = g.sessions.size;
+      g.grip_days = g.grip_days.size;
       g.tut_s = Math.round(g.tut_s);
       g.load_time_kg_s = Math.round(g.load_time_kg_s);
     }
@@ -327,18 +422,23 @@ const mondayOf = date => addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDa
 // Weekly background load: finger training, climbing and support workouts.
 // Climbing style is not in the log yet; weekly notes cover it.
 export function weeklyBackground(reps, activities, workouts, { start, end }) {
+  if (end < start) return [];
   const weeks = [];
   for (let monday = mondayOf(start); monday <= end; monday = addDays(monday, 7)) {
-    const week = { start: monday, end: addDays(monday, 6) };
+    const sunday = addDays(monday, 6);
+    const week = { start: monday < start ? start : monday, end: sunday > end ? end : sunday,
+      complete: monday >= start && sunday <= end };
     const holds = (reps || []).filter(r => isTrainingHold(r) && r.actual_time_s > 0 && within(r.date, week));
+    const work = holds.map(exposureWork);
     const climbs = (activities || []).filter(a => a?.type === 'climbing' && a.date && within(a.date, week));
     const sessions = (workouts || []).filter(s => s?.date && within(s.date, week) && s.workout !== '__rotation_pin');
     const climbDays = [...new Set(climbs.map(a => a.date))];
     const rpes = climbs.map(a => Number(a.rpe)).filter(Number.isFinite);
     weeks.push({ ...week,
-      finger_sessions: new Set(holds.map(r => `${r.grip}|${r.date}`)).size,
-      finger_tut_s: Math.round(holds.reduce((s, r) => s + r.actual_time_s, 0)),
-      finger_load_time_kg_s: Math.round(holds.reduce((s, r) => s + effectiveLoad(r) * r.actual_time_s, 0)),
+      finger_sessions: new Set(holds.map(sessionKey)).size,
+      finger_grip_days: new Set(holds.map(gripDayKey)).size,
+      finger_tut_s: Math.round(work.reduce((s, r) => s + r.tutS, 0)),
+      finger_load_time_kg_s: Math.round(work.reduce((s, r) => s + r.volumeKgS, 0)),
       climbing_days: climbDays.length, climbs: climbs.length,
       climbing_load: r3(climbDays.reduce((s, d) => s + (sessionFatigueDetail(activities, d)?.scoreExact ?? 0), 0)),
       mean_climb_rpe: r3(mean(rpes)),
@@ -355,7 +455,7 @@ export function weeklyBackground(reps, activities, workouts, { start, end }) {
 export function backgroundComparison(weeks, blocks) {
   const keys = ['finger_sessions', 'finger_tut_s', 'climbing_days', 'climbs', 'climbing_load', 'support_workouts'];
   const perBlock = blocks.map(b => {
-    const inBlock = weeks.filter(w => w.start >= b.start && w.end <= b.end);
+    const inBlock = weeks.filter(w => w.complete && w.start >= b.start && w.end <= b.end);
     return { id: b.id, weeks: inBlock.length, means: Object.fromEntries(keys.map(k => [k, r3(mean(inBlock.map(w => w[k] ?? 0)))])) };
   });
   const withData = perBlock.filter(b => b.weeks > 0);
@@ -369,7 +469,12 @@ export function backgroundComparison(weeks, blocks) {
 
 // The full report for one athlete.
 export function pilotReport({ reps = [], activities = [], workouts = [] }, { pilot = EMPHASIS_PILOTS['emphasis-2026-11'],
-  asOf = null } = {}) {
+  asOf = null, archivedYardstick } = {}) {
+  const rows = [...reps, ...activities, ...workouts];
+  for (const field of ['user_id', 'athlete', 'athlete_id', 'account_id']) {
+    if (new Set(rows.map(r => r?.[field] ?? null)).size > 1)
+      throw new Error('Expected one athlete. Mixed or partially labelled accounts in this export.');
+  }
   if (asOf != null && (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || !Number.isFinite(Date.parse(asOf))
     || addDays(asOf, 0) !== asOf)) throw new Error('Invalid as-of date. Use YYYY-MM-DD.');
   if (asOf) {
@@ -378,11 +483,12 @@ export function pilotReport({ reps = [], activities = [], workouts = [] }, { pil
     activities = activities.filter(recorded);
     workouts = workouts.filter(recorded);
   }
-  const windows = pilotWindows(pilot);
   const cutoff = pilot.blocks[0].start;
-  const yardstick = frozenYardstick(reps, cutoff);
+  const last = asOf || rows.map(r => r.date).filter(Boolean).sort().at(-1) || cutoff;
+  const windows = pilotWindows(pilot).map(w => ({ ...w, status: windowStatus(w, last) }));
+  const yardstick = frozenYardstick(reps, cutoff, archivedYardstick);
   const residuals = openerResiduals(reps, yardstick, { activities });
-  const last = asOf || [...reps, ...activities, ...workouts].map(r => r.date).filter(Boolean).sort().at(-1) || cutoff;
+  const repeats = repeatedPrescriptions(reps, windows);
   const blocks = windows.filter(w => w.id.startsWith('block-'));
   const weeks = weeklyBackground(reps, activities, workouts, { start: COVERAGE_START, end: last });
   // The same outcomes with the post-pilot opener rules, against the same
@@ -394,11 +500,14 @@ export function pilotReport({ reps = [], activities = [], workouts = [] }, { pil
     openers: residuals,
     ends: endChanges(residuals, windows),
     peaks: peakChanges(reps, windows),
-    fixed_load: fixedLoadRepeats(reps, windows),
+    repeated_prescriptions: repeats,
+    matched_force_tolerance: MATCHED_FORCE_TOLERANCE,
+    fixed_load: repeats.filter(row => row.matched_force),
     balanced: balancedScores(reps, yardstick, windows),
     block_comparison: pilotBlockComparison({ training: reps.filter(isTrainingHold), reps, yardstick, blocks,
       grips: pilot.grips ?? Object.keys(yardstick.curves), asOf: last }),
     exposure: trainingExposure(reps, windows),
+    decisions: decisionCounts(reps, windows),
     background: { weeks, comparison: backgroundComparison(weeks, blocks) },
     opener_rule_check: {
       rules: { later_session_min_gap_h: LATER_SESSION_MIN_GAP_H, short_rep_max_s: SHORT_REP_MAX_S },

@@ -31,3 +31,15 @@ test('an untimed session on another grip no longer makes the order unknown in An
   expect(trainingDayContext(rows)(rows[1]).status).toBe('unknown');
   expect(trainingDayContext(rows, ANALYSIS_ORDER_RULE)(rows[1]).status).toBe('first_recorded');
 });
+
+test('accepted and typed loads count equally in Analysis without changing the pilot order', () => {
+  const accepted = { ...day[0], avg_force_kg: null, prescribed_load_kg: 12, load_provenance: 'prescription_only' };
+  const typed = { ...accepted, manual_load_kg: 12, load_provenance: 'nominal_setting' };
+  const later = day[2];
+  const context = first => trainingDayContext([first, later], ANALYSIS_ORDER_RULE)(later);
+  expect(context(accepted)).toEqual(context(typed));
+  expect(context(accepted).status).toBe('after_training');
+  expect(context({ ...accepted, session_started_at: null }).status).toBe('unknown');
+  expect(context({ ...accepted, prescribed_load_kg: 284 }).status).toBe('first_recorded');
+  expect(trainingDayContext([accepted, later])(later).status).toBe('first_recorded');
+});

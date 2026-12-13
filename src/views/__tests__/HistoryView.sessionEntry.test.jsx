@@ -98,3 +98,81 @@ test("Delete under a Left filter counts both hands' reps and says so", () => {
   expect(onDeleteSession).toHaveBeenCalledWith("s1");
   confirm.mockRestore();
 });
+
+describe('backfill timing and validation', () => {
+  beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date(2026, 11, 6, 12)); });
+  afterEach(() => jest.useRealTimers());
+  const enter = (el, value) => fireEvent.change(el, { target: { value } });
+  function start() {
+    const save = jest.fn();
+    render(<HistoryView history={twoHands} onAddRep={save} gripPresets={["Micro"]} unit="kg" />);
+    fireEvent.click(screen.getByText('＋ Session'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Micro' })[0]);
+    fireEvent.click(screen.getAllByText('Power/Strength')[0]);
+    return save;
+  }
+  function add(kg, seconds) {
+    enter(screen.getByPlaceholderText('Load (kg)'), String(kg));
+    enter(screen.getByPlaceholderText('Time (s)'), String(seconds));
+    fireEvent.click(screen.getByText('＋ Rep'));
+  }
+  test('an afternoon entry preserves both morning openers, leaving an unknown time blank keeps order uncertain', () => {
+    const save = start();
+    enter(screen.getByLabelText('Session date'), '2026-12-05');
+    expect(screen.getByText(/another session/i)).toBeTruthy();
+    enter(screen.getByLabelText('Start time'), '18:00');
+    add(10, 160); add(10, 160);
+    fireEvent.click(screen.getByText('Save session'));
+    const [rows] = save.mock.calls[0];
+    expect(rows.map(r => r.session_started_at)).toEqual(Array(2).fill(new Date(2026, 11, 5, 18).toISOString()));
+    expect(curveFitReps([...rows, ...twoHands]).map(r => r.id)).toEqual(twoHands.map(r => r.id));
+    fireEvent.click(screen.getByText('＋ Session'));
+    enter(screen.getByLabelText('Session date'), '2026-12-05');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Micro' })[0]);
+    add(10, 160); add(10, 160);
+    fireEvent.click(screen.getByText('Save session'));
+    const [uncertain] = save.mock.calls[1];
+    expect(uncertain[0].session_started_at).toBeUndefined();
+    expect(curveFitReps([...uncertain, ...twoHands])).toHaveLength(0);
+  });
+  test('invalid reps cannot be added and the local session cannot be in the future', () => {
+    const save = start();
+    add(-10, 30); add(10, -30); add(200, 30); add(10, 0);
+    fireEvent.click(screen.getByText('Save session'));
+    expect(save).not.toHaveBeenCalled();
+    add(10, 30);
+    const date = screen.getByLabelText('Session date');
+    for (const invalid of ['', '2026-12-07']) {
+      enter(date, invalid);
+      fireEvent.click(screen.getByText('Save session'));
+    }
+    enter(date, '2026-12-06');
+    enter(screen.getByLabelText('Start time'), '12:01');
+    fireEvent.click(screen.getByText('Save session'));
+    expect(save).not.toHaveBeenCalled();
+    enter(screen.getByLabelText('Start time'), '11:59');
+    fireEvent.click(screen.getByText('Save session'));
+    expect(save.mock.calls[0][0]).toHaveLength(1);
+  });
+});
+
+test('add a missing local start to a historical session without changing the original date or load', () => {
+  const update = jest.fn();
+  const rows = twoHands.map(r => ({ ...r, session_started_at: undefined }));
+  render(<HistoryView history={rows} onUpdateSession={update} unit="kg" />);
+  fireEvent.click(screen.getByTitle('Edit session & reps'));
+  fireEvent.change(screen.getByLabelText('Actual start time'), { target: { value: '16:15' } });
+  fireEvent.click(screen.getAllByRole('button', {name: 'Done'})[0]);
+  expect(update).toHaveBeenCalledWith('s1', { session_started_at: new Date(2026, 11, 5, 16, 15).toISOString() });
+});
+
+test('a future entry stays available for a date correction while excluded from the graph', () => {
+  const update = jest.fn();
+  const rows = twoHands.map(r => ({ ...r, date: '2099-12-05', session_started_at: undefined }));
+  render(<HistoryView history={rows} trainingHistory={[]} onUpdateSession={update} unit="kg" />);
+  expect(screen.queryByText('Explore force-duration history')).toBeNull();
+  fireEvent.click(screen.getByTitle('Edit session & reps'));
+  fireEvent.change(screen.getByLabelText('Correct session date'), { target: { value: '2026-10-04' } });
+  fireEvent.click(screen.getAllByRole('button', {name: 'Done'})[0]);
+  expect(update).toHaveBeenCalledWith('s1', { date: '2026-10-04', session_started_at: null });
+});

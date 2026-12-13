@@ -40,13 +40,13 @@ export function workout(d, grip, goal, openers, loads, count = 4) {
 }
 
 let runner;
-function Planner({ history, unit }) {
+function Planner({ history, unit, pilotEnrollment }) {
   const freshMap = React.useMemo(() => buildFreshLoadMap(history), [history]);
   const threeExpPriors = React.useMemo(() => buildThreeExpPriors(history), [history]);
   runner = useSessionRunner({ history, freshMap, threeExpPriors, addReps: () => {}, tindeqConnected: false });
   return runner.phase === 'idle' ? <SetupView history={history} freshMap={freshMap}
     config={runner.config} setConfig={runner.setConfig} onStart={runner.startSession}
-    GRIP_PRESETS={grips} GOAL_CONFIG={goals} unit={unit} /> : null;
+    GRIP_PRESETS={grips} GOAL_CONFIG={goals} unit={unit} pilotEnrollment={pilotEnrollment} /> : null;
 }
 
 // Pick Micro, then a tile; read the per-hand loads it shows; press Start.
@@ -68,8 +68,9 @@ export function plan(history, { tile = /Use recommended session/, unit = 'kg' } 
 }
 
 // Render the planner and return the live runner, for driving a workout by hand.
-export function renderPlanner(history, { unit = 'kg' } = {}) {
+export function renderPlanner(history, { unit = 'kg', pilotEnrollment } = {}) {
   localStorage.clear();
-  const view = render(<Planner history={history} unit={unit} />);
-  return { view, runner: () => runner };
+  const setup = rows => <Planner history={rows} unit={unit} pilotEnrollment={pilotEnrollment} />;
+  const view = render(setup(history));
+  return { view, runner: () => runner, updateHistory: rows => view.rerender(setup(rows)) };
 }

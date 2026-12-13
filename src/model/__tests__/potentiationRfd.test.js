@@ -59,3 +59,30 @@ test("aggregates pulls by warm-up and waits for six sessions before adding a tre
   expect(trend.rows[0].Crusher).toBe(12);
   expect(trend.rows.at(-1).Crusher_trend).toBe(52);
 });
+
+test("a valid rise below the exact target has no time to target", () => {
+  const samples = rapidSamples().map(({ ts, kg }) => ({ ts: ts + 17000, kg: Math.min(18, kg) }));
+  expect(measurePotentiationRfd(samples, { targetKg: 20, triggerTs: 17100 }))
+    .toMatchObject({ valid: true, time_to_target_ms: null });
+});
+
+test("missing samples at the 500 ms endpoint cannot become a zero-force reading", () => {
+  expect(measurePotentiationRfd(rapidSamples().filter(r => r.ts < 450), { targetKg: 20, triggerTs: 100 }))
+    .toMatchObject({ valid: false, reason: "pull_too_short" });
+});
+
+test("same-day warm-ups retain separate points and chronological rolling medians in either input order", () => {
+  const history = [10, 20, 30, 40, 50, 60].map((value, index) => ({
+    date: "2026-12-08", session_started_at: `2026-12-08T${10 + index}:00:00Z`,
+    grip: "Micro", hand: "L", session_id: `s${6 - index}`,
+    force_recording: {
+      session_protocol: { id: "warmup_potentiation", version: 1 },
+      potentiation_rfd: { valid: true, rfd_200_kg_s: value },
+    },
+  }));
+  const trend = buildPotentiationSpeedTrend(history);
+  expect(trend.rows.map(row => row.Micro)).toEqual([10, 20, 30, 40, 50, 60]);
+  expect(trend.rows.at(-1).Micro_trend).toBe(50);
+  expect(trend.latest.Micro.kgPerSecond).toBe(60);
+  expect(buildPotentiationSpeedTrend([...history].reverse())).toEqual(trend);
+});

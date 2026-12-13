@@ -100,6 +100,15 @@ export function evidenceLabel(rep) {
   if (rep?.force_recording?.recording_stop_reason === 'release_not_observed' && isValidFailureRep(rep))
     return "Rep recorded — release not detected; rest and extra work are uncertain";
   if (isPeakMeasurement(rep)) return isValidPeakMeasurement(rep) ? "Peak measurement — not a failure rep" : "Interrupted peak test — excluded";
+  if (rep?.end_reason === 'target_not_reached') {
+    const recording = rep.force_recording;
+    const requiredMs = recording?.failure_policy?.acquisition_ms;
+    if (Number.isFinite(recording?.ramp_duration_s) && recording.sustained_acquisition_s === null
+        && Number.isFinite(requiredMs) && requiredMs > 0) {
+      return `Target reached briefly · Less than ${requiredMs / 1000} s in range at a time · Activity only`;
+    }
+    return "Target not reached · Activity only";
+  }
   if (!isValidFailureRep(rep)) return "Interrupted — activity only";
   if (isMixedDomainRep(rep) && mixedDomainMetadata(rep).role === 'fatigued_hold') return "Beta · fatigued rep — recorded separately from fresh capacity";
   if (rep.force_recording?.capacity_eligible === false) return "Incomplete failure evidence — activity only";
@@ -119,6 +128,12 @@ export function recordCapacityForce(samples, endTs = samples?.at(-1)?.ts, target
   const activity = recordForce(activitySamples, activityEnd, targetKg);
   if (!(targetKg > 0)) return activity;
   const averageStart = separateRamp ? decision.averageStartTs : decision?.startTs;
+  // acquisition_s remains the averaging offset for legacy interval conversion.
+  // Preserve the independent detector onset relative to initial pulling.
+  const acquired = !decision || (decision.targetAcquired !== false && Number.isFinite(decision.startTs));
+  const acquisition = separateRamp && decision.targetAcquired != null
+    ? { sustained_acquisition_s: acquired && decision.pullStartTs != null
+      ? (decision.startTs - decision.pullStartTs) / 1000 : null } : {};
   const pullDuration = separateRamp && decision.pullStartTs != null
     ? Math.max(0, (endTs - decision.pullStartTs) / 1000) : null;
   const first = decision
@@ -131,10 +146,10 @@ export function recordCapacityForce(samples, endTs = samples?.at(-1)?.ts, target
       averaging_basis: 'first_target_crossing', activity: { duration_s: activity.actualTime,
         avg_force_kg: activity.avgForce, impulse_kg_s: activity.forceRecording.impulse_kg_s,
         started_at_ms: activity.startedAtMs, ended_at_ms: activity.endedAtMs } } : {}),
-      capacity_eligible: false, failure_policy: TARGET_FAILURE_POLICY,
+      capacity_eligible: false, failure_policy: TARGET_FAILURE_POLICY, ...acquisition, force_loss: decision.summary,
       recording_stop_reason: decision.stopReason, capacity_end_reason: 'target_not_reached' } } : {}) };
   const capacity = recordForce(samples.slice(first), endTs, decision ? null : targetKg);
-  const eligible = capacity.failureValid && (!decision || decision.startTs != null)
+  const eligible = capacity.failureValid && acquired
     && activity.forceRecording.signal_quality === 'complete'
     && decision?.stopReason !== 'equipment_interruption';
   let inBandMs = 0, unloadMs = 0;
@@ -149,7 +164,7 @@ export function recordCapacityForce(samples, endTs = samples?.at(-1)?.ts, target
   const continuous = !decision || unloadMs < TARGET_FAILURE_POLICY.maximum_recovered_unload_ms;
   return { ...capacity, peakForce: activity.peakForce,
     failureValid: eligible,
-    endReason: !eligible ? (decision && decision.startTs == null && decision.stopReason !== 'equipment_interruption'
+    endReason: !eligible ? (!acquired && decision.stopReason !== 'equipment_interruption'
       ? 'target_not_reached' : 'equipment_interruption') : decision?.reason === 'sustained_force_loss'
       ? 'target_force_failure' : capacity.endReason,
     forceRecording: { ...capacity.forceRecording, version: separateRamp ? 5 : decision ? 4 : 3, basis: 'target_acquired',
@@ -158,7 +173,8 @@ export function recordCapacityForce(samples, endTs = samples?.at(-1)?.ts, target
       target_kg: targetKg, capacity_eligible: eligible && continuous,
       sustained_max: activity.forceRecording.sustained_max,
       ...(decision ? { failure_policy: TARGET_FAILURE_POLICY, acquisition_basis: separateRamp ? 'first_target_crossing' : 'sustained_tolerance_band',
-        recording_stop_reason: decision.stopReason, capacity_end_reason: decision.reason,
+        ...acquisition, recording_stop_reason: decision.stopReason,
+        capacity_end_reason: acquired ? decision.reason : 'target_not_reached',
         ...(decision.releaseDetection ? { release_detection: {
           version: 1, method: decision.releaseDetection.method,
           residual_force_kg: decision.releaseDetection.residualKg,
@@ -168,7 +184,7 @@ export function recordCapacityForce(samples, endTs = samples?.at(-1)?.ts, target
           onset_offset_s: decision.pullStartTs == null ? null
             : (decision.releaseDetection.startTs - decision.pullStartTs) / 1000,
         } } : {}),
-        credited_end_at_ms: capacity.endedAtMs,
+        credited_end_at_ms: acquired ? capacity.endedAtMs : null,
         target_band_time_s: inBandMs / 1000, target_band_fraction: capacity.actualTime > 0 ? inBandMs / (capacity.actualTime * 1000) : 0,
         continuity: continuous ? 'continuous' : 'intermittent',
         ...(releaseUnknown ? { release_policy: RELEASE_BACKSTOP_POLICY, recovery_eligible: false,

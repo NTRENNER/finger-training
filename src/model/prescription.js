@@ -376,23 +376,22 @@ export function estimateRefWeight(history, hand, grip, targetDuration) {
 //
 // Returns:
 //   {
-//     value:       <number>  anchored prescription, kg
+//     value:       <number> | null  bounded kg, unassigned if outside the accepted load range
 //     potential:   <number>  unscaled curve, kg
 //     scale:       <number>  amplitude anchor (1.0 if no anchor)
 //     anchor:      { T, F, date } | null
 //     reliability: "well-supported" | "marginal" | "extrapolation"
 //     source:      "anchored-curve"  | "unanchored-curve"
-//                | "anchored-linear" | "historical" | "none"
+//                | "anchored-linear" | "historical" | "manual-load-estimate"
 //     peakCapKg:   <number> | null  ceiling (PEAK_CAP_FRACTION × best
 //                                   recent peak, with historical measured
 //                                   peak fallback), null with no max peak
 //     peakCapStale:<bool>           true when historical fallback supplied it
-//     peakCapped:  <bool>           true when value was reduced to the
-//                                   ceiling (curve/linear paths only)
+//     peakCapped:  <bool>           the peak cap lowered its input
 //     capacityFloorKg: <number>|null best load sustained for a hold of
 //                                   this length-or-longer (the floor)
-//     capacityFloored: <bool>       true when the floor lifted value
-//                                   above the curve x anchor product
+//     capacityFloored: <bool>       the demonstrated floor lifted its input
+//     boundStages: [{reason, from_kg, to_kg}] in application order
 //   }
 //   or null if there's not even a historical fallback.
 //
@@ -406,6 +405,8 @@ export function estimateRefWeight(history, hand, grip, targetDuration) {
 //                       (Path 2 of the old empiricalPrescription).
 //   historical        — no prior, no anchor. value = estimateRefWeight
 //                       (weighted-recent average near target T).
+//   manual-load-estimate — eligible nominal opener outside the anchor
+//                       window and away from the target duration.
 //   none              — nothing usable; returns null.
 
 export const EMPIRICAL_LOOKBACK_DAYS = 30;
@@ -663,8 +664,7 @@ export function demonstratedCapacityKg(
 //   - peak-force CEILING (clamp)              — PEAK_CAP_FRACTION × best peak
 //   - endurance-tail CEILING for long targets — enduranceCeilingKg, gated
 //     to the data-supported range and never below the floor
-// Extracted verbatim from prescription(), which now consumes this
-// helper — behavior there is unchanged. capValue(v) applies
+// capValue(v) applies
 // floor → peak cap → endurance ceiling; wasEnduranceCeiled(v) reports
 // whether the endurance ceiling (not the peak cap) is what bound v.
 export function loadBounds(history, hand, grip, targetDuration, opts = {}) {
@@ -693,14 +693,87 @@ export function loadBounds(history, hand, grip, targetDuration, opts = {}) {
     : null;
   const floorKg = demonstratedCapacityKg(history, hand, grip, targetDuration, referenceDate);
   const capBase = (v) => capLoad(floorKg != null ? Math.max(v, floorKg) : v, peakCapKg);
-  const capValue = (v) => {
-    const base = capBase(v);
-    if (endCeilKg == null) return base;
-    const ec = floorKg != null ? Math.max(endCeilKg, floorKg) : endCeilKg;
-    return Math.min(base, ec);
-  };
+  const capValue = (v) => applyEnduranceCeiling(capBase(v), floorKg, endCeilKg);
   const wasEnduranceCeiled = (v) => endCeilKg != null && capValue(v) < capBase(v) - 1e-9;
   return { peakCapKg, peakCapStale, peakCapBasis, floorKg, endCeilKg, capBase, capValue, wasEnduranceCeiled };
+}
+
+function applyEnduranceCeiling(kg, floorKg, endCeilKg) {
+  return endCeilKg == null ? kg : Math.min(kg, Math.max(floorKg ?? 0, endCeilKg));
+}
+
+// Determine session order on all training, including interrupted and unweighted
+// work. Only then restrict to the first set and reconcile the duration basis.
+function capacityRows(history, referenceDate) {
+  return comparableCapacityHistory(firstTrainingSessionRows(history || []).filter(r =>
+    isFirstSetRep(r) && (!referenceDate || (r.date && r.date < referenceDate))
+  ));
+}
+
+// The curve and the manual fallback use the same eligible openers.
+// capacityRows has already excluded undated and later rows in a replay.
+function qualifiedOpeners(capacityHistory, hand, grip, fitMap) {
+  return capacityHistory.filter(r => isCapacityEvidenceRep(r)
+    && (r.rep_num == null || Number(r.rep_num) === 1)
+    && fitMap.get(repKey(r))?.capacityEligible !== false
+    && r.hand === hand && r.grip === grip
+    && r.actual_time_s > 0 && effectiveLoad(r) > 0
+    && !isSeedArtifactRep(r));
+}
+
+// For callers with raw history but no prescription (e.g. a ladder pin or
+// Start). Keep the full history available for independent peak measurements.
+export function plannedLoadBounds(history, hand, grip, targetDuration, opts = {}) {
+  return loadBounds(history, hand, grip, targetDuration, {
+    ...opts, capacityHistory: capacityRows(history, opts.referenceDate),
+  });
+}
+
+// A tapered demonstrated floor can raise the effective endurance ceiling
+// to a fraction of a tenth. Round that ceiling down to workout precision.
+// Check the final rounded load against sane() too: 200 kg is an exclusion
+// threshold, never a default target for an extreme extrapolation.
+function plannedCeilings(kg, peakCapKg, floorKg, endCeilKg) {
+  const peakLimited = capLoad(kg, peakCapKg);
+  const enduranceLimited = applyEnduranceCeiling(peakLimited, floorKg, endCeilKg);
+  const ceiling = applyEnduranceCeiling(peakCapKg ?? Infinity, floorKg, endCeilKg);
+  const limited = Math.min(enduranceLimited, Math.floor(ceiling * 10) / 10);
+  const value = sane(Math.round(limited * 10) / 10) == null ? null : limited;
+  return { peakLimited, enduranceLimited, value };
+}
+
+// Last check for a generated load. Accept a bounds object or a prescription.
+// Never fill a missing hand or undo a reduction by applying the floor again.
+// Preserve unrounded loads below the ceiling for any later adjustment.
+export function limitPlannedLoad(kg, bounds) {
+  if (!Number.isFinite(kg) || !(kg > 0)) return null;
+  return plannedCeilings(kg, bounds?.peakCapKg,
+    bounds?.floorKg ?? bounds?.capacityFloorKg, bounds?.endCeilKg ?? bounds?.enduranceCeilKg).value;
+}
+
+// Compare each stage to its own input. A later ceiling can undo a floor,
+// and a net change alone cannot identify which constraint applied.
+function boundedPrescription(raw, bounds, extrapFloor = null) {
+  const { peakCapKg, peakCapStale, peakCapBasis, floorKg, endCeilKg } = bounds;
+  const extrapolated = Math.max(raw, extrapFloor ?? raw);
+  const demonstrated = Math.max(extrapolated, floorKg ?? extrapolated);
+  const { peakLimited, enduranceLimited, value } = plannedCeilings(demonstrated, peakCapKg, floorKg, endCeilKg);
+  const boundStages = [];
+  const stage = (reason, from_kg, to_kg) => {
+    if (from_kg !== to_kg) boundStages.push({ reason, from_kg, to_kg });
+  };
+  stage('extrapolation_floor', raw, extrapolated);
+  stage('demonstrated_capacity_floor', extrapolated, demonstrated);
+  stage(peakCapKg == null ? 'absolute_cap' : 'peak_cap', demonstrated, peakLimited);
+  stage('endurance_ceiling', peakLimited, enduranceLimited);
+  stage(value == null ? 'unsupported_load' : 'workout_precision_ceiling', enduranceLimited, value);
+  return {
+    value, boundStages, peakCapKg, peakCapStale, peakCapBasis,
+    extrapFloored: extrapolated > raw,
+    capacityFloorKg: floorKg, capacityFloored: demonstrated > extrapolated,
+    peakCapped: peakCapKg != null && peakLimited < demonstrated,
+    enduranceCeilKg: endCeilKg, enduranceCeiled: enduranceLimited < peakLimited,
+  };
 }
 
 export function prescription(history, hand, grip, targetDuration, opts = {}) {
@@ -738,12 +811,7 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
   // recentBestPeakKg already guarded this; the anchor and fit did not,
   // so an untruncated caller would have anchored an old session's
   // reconstruction on reps from its own future.
-  // Establish daily session order before filtering quality or set number.
-  // Only set 1 of the first session per grip/hand can supply fresh capacity;
-  // below, only its opening hold enters the fit and anchor.
-  const capacityHistory = comparableCapacityHistory(firstTrainingSessionRows(history).filter(r =>
-    isFirstSetRep(r) && (!referenceDate || (r.date && r.date < referenceDate))
-  ));
+  const capacityHistory = capacityRows(history, referenceDate);
   const sessionRep1 = new Map();
   for (const r of capacityHistory) {
     if (!isCapacityEvidenceRep(r)) continue;
@@ -819,29 +887,13 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
   // hold) are always in range; only absurd targets far past any hold defer.
   //
   // All three live in loadBounds() (shared with the density-ladder pin).
-  const {
-    peakCapKg, peakCapStale, peakCapBasis, floorKg, endCeilKg, capValue, wasEnduranceCeiled,
-  } = loadBounds(history, hand, grip, targetDuration, { referenceDate, enduranceCeiling, capacityHistory });
+  const bounds = loadBounds(history, hand, grip, targetDuration, { referenceDate, enduranceCeiling, capacityHistory });
 
   // Try the three-exp curve fit. Requires a per-grip prior to anchor
   // the shrinkage; without one, small-N fits collapse onto degenerate
   // mixes and we fall through to the cold-start paths.
   const fitMap = freshMap || buildFreshLoadMap(history);
-  const points = capacityHistory.filter(r => isCapacityEvidenceRep(r)
-    && (r.rep_num == null || Number(r.rep_num) === 1)
-    && fitMap.get(repKey(r))?.capacityEligible !== false &&
-    r.hand === hand && r.grip === grip
-    && r.actual_time_s > 0 && effectiveLoad(r) > 0
-    && !isSeedArtifactRep(r)      // seeded twins would distort the fit
-    // Retrospective semantics (see anchor loop): the fit must not
-    // learn from reps the engine couldn't have seen on referenceDate.
-    // An UNDATED rep can't be placed in time, so retrospective mode
-    // excludes it too — ("" >= referenceDate) is false, which used to
-    // let dateless rows leak into every reconstruction. (The anchor /
-    // peak / floor loops were already safe: their lookback cutoff
-    // rejects "" on its own.)
-    && !(referenceDate && (!r.date || r.date >= referenceDate))
-  );
+  const points = qualifiedOpeners(capacityHistory, hand, grip, fitMap);
   const prior = (threeExpPriors && threeExpPriors.get) ? threeExpPriors.get(grip) : null;
   const hasPrior = prior && (prior[0] + prior[1] + prior[2]) > 0;
 
@@ -884,8 +936,7 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
         // Apply the peak-force ceiling to the trainable value only.
         // `potential` stays the raw curve — it's a diagnostic of what
         // the model believes, and the gap consumers should keep seeing
-        // the uncapped shape. peakCapped tells the UI the value was
-        // physically bounded rather than curve-derived.
+        // the uncapped shape. The bound stages record any changes.
         const rawRounded = Math.round(valueRaw * 10) / 10;
         // Anti-collapse floor: don't trust the curve's downward
         // extrapolation more than EXTRAP_FLOOR_MULT past the longest
@@ -900,14 +951,10 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
           const floorPot = predForceThreeExp(amps, longestObservedT * EXTRAP_FLOOR_MULT);
           if (floorPot > 0) extrapFloorRaw = Math.round(floorPot * scale * 10) / 10;
         }
-        const flooredRaw = extrapFloorRaw != null
-          ? Math.max(rawRounded, extrapFloorRaw)
-          : rawRounded;
-        const value = capValue(flooredRaw);
-        const enduranceCeiled = wasEnduranceCeiled(flooredRaw);
         return {
-          value,
-          // Optional immutable coefficients for prospective evaluation only.
+          ...boundedPrescription(rawRounded, bounds, extrapFloorRaw),
+          ...(opts.captureFitRows ? { fitRows: points } : {}),
+          // Optional immutable coefficients for History and prospective evaluation.
           // Exposes the actual fit, avoiding a second implementation of it.
           ...(opts.captureCurve ? { curveSnapshot: {
             amps: [...amps], scale,
@@ -922,18 +969,9 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
           anchor,
           reliability,
           source,
-          peakCapKg,
-          peakCapStale,
-          peakCapBasis,
-          peakCapped:      value < rawRounded,   // ceiling bit
-          capacityFloorKg: floorKg,
-          capacityFloored: value > rawRounded,   // floor lifted it above the curve
-          extrapFloored:   extrapFloorRaw != null && flooredRaw > rawRounded,
           extrapolationBoundaryS: extrapFloorRaw != null
             ? Math.round(longestObservedT * EXTRAP_FLOOR_MULT)
             : null,
-          enduranceCeilKg: endCeilKg,
-          enduranceCeiled,                       // long-hold power-law tail bound it
         };
       }
     }
@@ -961,22 +999,13 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
     const v = Math.round(anchor.F * linScale * 10) / 10;
     // Same peak-force ceiling as the curve path — linear scaling from
     // a long-T anchor to a short target overshoots the same way.
-    const value = capValue(v);
     return {
-      value,
+      ...boundedPrescription(v, bounds),
       potential:   v,  // no curve to give a separate ceiling
       scale:       linScale,
       anchor,
       reliability: "extrapolation",
       source:      "anchored-linear",
-      peakCapKg,
-      peakCapStale,
-      peakCapBasis,
-      peakCapped:      value < v,
-      capacityFloorKg: floorKg,
-      capacityFloored: value > v,
-      enduranceCeilKg: endCeilKg,
-      enduranceCeiled: wasEnduranceCeiled(v),
     };
   }
 
@@ -986,26 +1015,17 @@ export function prescription(history, hand, grip, targetDuration, opts = {}) {
   const hist = estimateRefWeight(points.filter(r => Number(r.rep_num ?? 1) === 1), hand, grip, targetDuration);
   if (hist != null && hist > 0) {
     const hv = Math.round(hist * 10) / 10;
-    const value = capValue(hv);
     return {
-      value,
+      ...boundedPrescription(hv, bounds),
       potential:   hv,
       scale:       1.0,
       anchor:      null,
       reliability: "extrapolation",
       source:      "historical",
-      peakCapKg,
-      peakCapStale,
-      peakCapBasis,
-      peakCapped:      value < hv,
-      capacityFloorKg: floorKg,
-      capacityFloored: value > hv,
-      enduranceCeilKg: endCeilKg,
-      enduranceCeiled: wasEnduranceCeiled(hv),
     };
   }
 
-  return nominalPrescription(history, hand, grip, targetDuration, { referenceDate });
+  return nominalFromPoints(points, targetDuration, bounds);
 }
 
 // suggestWeight is a simple display helper used by the in-workout view —
@@ -1018,16 +1038,26 @@ export function suggestWeight(refWeight, fatigue) {
 // Re-export clamp for callers that imported it via this module historically.
 export { clamp };
 
+// Direct callers must meet the same eligibility and ceiling rules as the
+// final fallback in prescription(). Never recover an excluded opener from
+// the raw history just because the grip has little data.
+export function nominalPrescription(history, hand, grip, targetDuration, opts = {}) {
+  const capacityHistory = capacityRows(history, opts.referenceDate);
+  const points = qualifiedOpeners(capacityHistory, hand, grip, opts.freshMap || buildFreshLoadMap(history));
+  const bounds = loadBounds(history, hand, grip, targetDuration, { ...opts, capacityHistory });
+  return nominalFromPoints(points, targetDuration, bounds);
+}
 
-export function nominalPrescription(history, hand, grip, targetDuration, {referenceDate = null} = {}) {
+function nominalFromPoints(points, targetDuration, bounds) {
   if (!(targetDuration > 0)) return null;
-  const rows = (history || []).filter(r => isNominalPrescriptionRep(r) && r.hand === hand && r.grip === grip
-    && r.date && (!referenceDate || r.date < referenceDate)).sort(compareSessionOrder);
-  const row = rows.at(-1);
+  const row = points.filter(r => r.date && isNominalPrescriptionRep(r)).sort(compareSessionOrder).at(-1);
   if (!row) return null;
   const scale = Math.min(2.5, Math.max(0.4, row.actual_time_s / targetDuration));
-  const value = Math.round(Number(row.manual_load_kg) * scale * 10) / 10;
-  return {value, potential:null, scale, anchor:{T:row.actual_time_s,F:Number(row.manual_load_kg),date:row.date},
-    source:'manual-load-estimate', reliability:'estimated', evidenceWeight:0.5,
-    evidenceLabel:'Estimated from your recorded manual load', capacityFloorKg:null};
+  const raw = Math.round(Number(row.manual_load_kg) * scale * 10) / 10;
+  return {
+    ...boundedPrescription(raw, bounds),
+    potential: null, scale, anchor: { T: row.actual_time_s, F: Number(row.manual_load_kg), date: row.date },
+    source: 'manual-load-estimate', reliability: 'estimated', evidenceWeight: 0.5,
+    evidenceLabel: 'Estimated from your recorded manual load',
+  };
 }

@@ -206,7 +206,7 @@ function pooledReferenceForces(snapshot) {
   ));
 }
 
-function observationFor({ rep, expectedForce, deviation, context, expectationSource,
+function observationFor({ rep, expectedForce, rawExpectedForce, deviation, context, expectationSource,
   calibrationSource, calibrationScale, expectationBasis, plannedLoad, plannedDuration,
   planSource, minDuration, maxDuration, extrapolated }) {
   const recording = rep.force_recording || {};
@@ -221,7 +221,9 @@ function observationFor({ rep, expectedForce, deviation, context, expectationSou
     hand: rep.hand,
     duration: rep.actual_time_s,
     force: trendForceKg(rep),
+    loadProvenance: loadProvenance(rep),
     expectedForce,
+    rawExpectedForce,
     deviation,
     expectationSource,
     calibrationSource,

@@ -60,18 +60,25 @@ export function PerformancePointLegend({ grips }) {
 
 export function PerformanceObservationDetails({ observation, unit = 'kg' }) {
   if (!observation) return null;
-  const { date, grip, hand, force, expectedForce, duration, deviation, context,
-    expectationBasis, plannedLoad, plannedDuration } = observation;
-  const percent = formatTrendPercent(deviation);
+  const { date, grip, hand, force, expectedForce, duration, deviation, context, rawExpectedForce,
+    expectationBasis, expectationSource, plannedLoad, plannedDuration, loadProvenance } = observation;
+  const plan = expectationBasis === 'workout_plan';
+  const planLabel = duration === plannedDuration ? 'workout plan' : 'duration-adjusted plan';
+  const sourceLabel = loadProvenance === 'nominal_setting' ? 'Entered load'
+    : loadProvenance === 'prescription_only' ? 'Accepted load' : 'Measured average force';
+  const curveLabel = expectationSource === 'reconstructed' ? 'Reconstructed curve' : 'Pre-session curve';
   return <section className="trend-point-details" aria-label="Selected opening rep">
     <h4 style={{ color: GRIP_COLORS[grip] || C.blue }}>{grip} · {handLabel(hand)} · {date}</h4>
-    <strong>{percent} versus predicted force</strong>
+    <strong>{formatTrendPercent(deviation)} versus {plan ? planLabel : 'predicted force'}</strong>
     <dl>
-      <dt>Measured average force</dt><dd>{fmtW(force, unit)} {unit}</dd>
-      <dt>Predicted force</dt><dd>{fmtW(expectedForce, unit)} {unit}</dd>
+      <dt>{sourceLabel}</dt><dd>{fmtW(force, unit)} {unit}</dd>
       <dt>Comparable hold duration</dt><dd>{durationText(duration)}</dd>
-      {expectationBasis === 'workout_plan' && <>
+      <dt>{plan ? 'Plan at this duration' : curveLabel}</dt><dd>{fmtW(expectedForce, unit)} {unit}</dd>
+      {plan && <>
         <dt>Workout target</dt><dd>{fmtW(plannedLoad, unit)} {unit} for {durationText(plannedDuration)}</dd>
+        {rawExpectedForce > 0 && <>
+          <dt>{curveLabel}</dt><dd>{fmtW(rawExpectedForce, unit)} {unit} ({formatTrendPercent(100 * (force / rawExpectedForce - 1))})</dd>
+        </>}
       </>}
       <dt>Finger session order</dt><dd>{CONTEXT_LABELS[context] || CONTEXT_LABELS.unknown}</dd>
     </dl>

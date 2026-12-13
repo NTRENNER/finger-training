@@ -131,7 +131,12 @@ test('shadow forecasts persist for both hands while live history changes and loa
   })));
   jest.useFakeTimers().setSystemTime(new Date('2026-09-23T12:00:00Z'));
   try {
-    const { view, addReps } = setup({ history });
+    const { view, addReps, plan } = setup({ history });
+    // The supplied legacy plan exceeds the right hand's long-duration
+    // ceilings. Start caps it before freezing the references for all reps.
+    expect(plan.steps.slice(1, 3).map(s => s.loadByHand.R)).toEqual([23, 19]);
+    expect(view.result.current.config.mixedDomainPlan.steps.slice(1, 3)
+      .map(s => Math.round(s.loadByHand.R * 10) / 10)).toEqual([19, 16.8]);
     const firstModels = {}, openingPredictions = [];
     for (const hand of ['L', 'R']) {
       for (let i = 0; i < 5; i++) {
@@ -158,7 +163,7 @@ test('shadow forecasts persist for both hands while live history changes and loa
     expect(openingPredictions).toHaveLength(2);
     for (const [prediction, fresh] of openingPredictions) expect(prediction).toEqual(fresh);
     const saved = JSON.parse(JSON.stringify(addReps.mock.calls.flatMap(c => c[0])));
-    expect(saved.map(r => r.prescribed_load_kg)).toEqual([22,30,26,18,14,27,35,31,23,19]);
+    expect(saved.map(r => r.prescribed_load_kg)).toEqual([22,30,26,18,14,27,35,31,19,16.8]);
     expect(summarizeMixedPredictions(saved).excluded.edited_since_prediction).toBeUndefined();
     expect(saved.filter(r => r.force_recording.capacity_eligible)).toHaveLength(2);
     // A new session gets a new snapshot and no previous hand's fatigue.

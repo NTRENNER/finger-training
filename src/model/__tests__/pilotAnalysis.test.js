@@ -85,12 +85,12 @@ test('the opener-rule check counts rested later sessions and short best reps, an
 test('same-load repeats compare first-rep hold time directly', () => {
   const repeat = [opener('2026-11-03', 'L', 115), { ...opener('2026-11-17', 'L', 115), actual_time_s: 127 }];
   expect(fixedLoadRepeats(repeat, pilotWindows())).toEqual([expect.objectContaining({
-    window: 'block-B', grip: 'Micro', hand: 'L', target_s: 115, first: { date: '2026-11-03', t_s: 115 },
-    last: { date: '2026-11-17', t_s: 127 }, change: 0.104 })]);
+    window: 'block-B', grip: 'Micro', hand: 'L', target_s: 115, first: expect.objectContaining({ date: '2026-11-03', t_s: 115 }),
+    last: expect.objectContaining({ date: '2026-11-17', t_s: 127 }), change: 0.104 })]);
 });
 
 test('exposure counts every qualifying hold, later reps included, and skips Peak Tests', () => {
-  const later = { ...opener('2026-11-03', 'L', 160), rep_num: 2, actual_time_s: 90 };
+  const later = { ...during[2], rep_num: 2, actual_time_s: 90 };
   const peak = { ...opener('2026-11-03', 'L', 3), force_recording: { session_protocol: { id: 'peak_test', version: 2 } } };
   const exposure = trainingExposure([...during, later, peak], pilotWindows())['block-B'].Micro;
   expect(exposure).toMatchObject({ sessions: 6, holds: 13, long_end_holds: 13 });
@@ -111,7 +111,7 @@ test('weekly background load is compared between blocks and a large difference i
 test('a peak test is the best of its pulls; a slipped pull does not move the trend', () => {
   const { peakChanges } = require('../pilotAnalysis.js');
   const pull = (date, kg) => ({ date, grip: 'Crusher', hand: 'R', peak_force_kg: kg, end_reason: 'peak_test_complete',
-    force_recording: { session_protocol: { id: 'peak_test', version: 2 }, peak_valid: true } });
+    force_recording: { session_protocol: { id: 'peak_test', version: 2, source: 'warmup' }, peak_valid: true } });
   const steady = ['2026-11-03', '2026-11-10', '2026-11-17', '2026-11-24'].flatMap(d => [pull(d, 70), pull(d, 71)]);
   const window = pilotWindows().find(w => w.id === 'block-B');
   expect(peakChanges([...steady, pull('2026-11-24', 8.1)], [window])['block-B'].all.change)

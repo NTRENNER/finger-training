@@ -1,4 +1,4 @@
-import { effectiveLoad, isOpenerRep } from "./load.js";
+import { effectiveLoad, isMeasuredLoadRep, isOpenerRep, isSeedArtifactRep } from "./load.js";
 import { isCapacityEvidenceRep } from "./forceRecording.js";
 import { SHORTFALL_TOL } from "./prescription.js";
 import { zoneOf } from "./zones.js";
@@ -54,7 +54,7 @@ export function buildZoneSessionHistory(history, {
     if (throughDate && rep.date > throughDate) continue;
     if (selectedHand && rep.hand !== selectedHand) continue;
     if (!(Number(rep.actual_time_s) > 0) || !(effectiveLoad(rep) > 0)) continue;
-    if (measuredOnly && (!(Number(rep.avg_force_kg) > 0) || !isCapacityEvidenceRep(rep))) continue;
+    if (measuredOnly && (!isMeasuredLoadRep(rep) || isSeedArtifactRep(rep) || !isCapacityEvidenceRep(rep))) continue;
 
     // Include date in the identity because sessions can legitimately span
     // midnight while retaining one session_id.
@@ -120,7 +120,9 @@ export function buildZoneSessionHistory(history, {
     || a.key.localeCompare(b.key)
   );
   for (let index = 0; index < sessions.length; index += 1) {
-    const previous = sessions[index - 1] || null;
+    const prior = sessions[index - 1];
+    const hands = sessions[index].openingHands;
+    const previous = hands.length && prior?.openingHands.join() === hands.join() ? prior : null;
     sessions[index].loadDeltaKg = previous
       ? sessions[index].openingLoadKg - previous.openingLoadKg
       : null;

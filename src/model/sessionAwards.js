@@ -25,8 +25,9 @@ import { zoneOf } from "./zones.js";
 import { calcLevel } from "./levels.js";
 import { buildPhysModel, findPrevSessionReps } from "./repCurveData.js";
 import { buildRecoveryBundle } from "./recoveryDynamics.js";
-import { isCapacityEvidenceRep, loadProvenance } from "./forceRecording.js";
-import { effectiveLoad } from "./load.js";
+import { comparableCapacityHistory, isCapacityEvidenceRep, loadProvenance } from "./forceRecording.js";
+import { isOpenerRep, isSeedArtifactRep, sane, trendForceKg } from "./load.js";
+import { matchesCurveInterval, usableCalibratedCurve } from "./comparisonBasis.js";
 import { predForceThreeExp } from "./threeExp.js";
 
 export const AWARD_THRESHOLDS = {
@@ -58,9 +59,8 @@ const isSetOne = r => (r.set_num ?? 1) === 1;
 const TYPED_IN = ["nominal_setting", "prescription_only"];
 const isTypedIn = r => TYPED_IN.includes(loadProvenance(r));
 function heldForce(r, provenances) {
-  if (!provenances.includes(loadProvenance(r))) return null;
-  const kg = isTypedIn(r) ? effectiveLoad(r) : r.avg_force_kg;
-  return positive(kg) ? kg : null;
+  if (!provenances.includes(loadProvenance(r)) || isSeedArtifactRep(r)) return null;
+  return trendForceKg(r);
 }
 
 // The previous day's opening hold for this grip, hand and zone (set one),
@@ -78,14 +78,26 @@ function openerFor(reps, hand) {
     && positive(rep.actual_time_s) ? rep : null;
 }
 
-// Prediction tracking records no comparison for a typed-in load, so read the
-// same frozen pre-session curve it stored and compare at the observed time.
-function typedInCurveRatio(opener, check) {
-  const model = check?.models?.current;
-  if (!isTypedIn(opener) || check?.comparison?.reason !== "unmeasured_or_interrupted"
-    || model?.status !== "ready" || !Array.isArray(model.amps)) return null;
-  const expected = predForceThreeExp(model.amps, opener.actual_time_s, model.taus) * (model.scale ?? 1);
-  return positive(expected) ? heldForce(opener, TYPED_IN) / expected : null;
+// The award and summary compare with the same frozen pre-session curve.
+// A recorded comparison has already accounted for acquisition when needed.
+// Manual loads have no recorded comparison, so first check the timing basis
+// exactly as Analysis does before evaluating the curve at the observed time.
+export function openingCurveComparison(opener) {
+  const check = opener?.force_recording?.prediction_check;
+  if (check?.kind !== "capacity" || !isOpenerRep(opener) || !positive(opener.actual_time_s)) return null;
+  const actual = heldForce(opener, ["measured_force", ...TYPED_IN]);
+  if (actual == null) return null;
+  const comparison = check.comparison;
+  if (comparison?.status === "recorded") {
+    if (isTypedIn(opener) || sane(comparison.actual) !== actual || sane(comparison.current) == null) return null;
+    return { actual: comparison.actual, expected: comparison.current,
+      duration: comparison.observed_s ?? opener.actual_time_s };
+  }
+  const model = usableCalibratedCurve(check.models?.current);
+  if (!isTypedIn(opener) || comparison?.reason !== "unmeasured_or_interrupted"
+    || model?.status !== "ready" || !matchesCurveInterval(opener, model)) return null;
+  const expected = predForceThreeExp(model.amps, opener.actual_time_s, model.taus) * model.scale;
+  return sane(expected) == null ? null : { actual, expected, duration: opener.actual_time_s };
 }
 
 // Raw numbers behind each award, one entry per hand. Kept separate from the
@@ -99,10 +111,8 @@ export function sessionAwardMetrics({ before = [], reps = [], grip, targetTime, 
     const levelAfter = calcLevel([...before, ...mine], hand, grip, zone);
 
     const check = opener?.force_recording?.prediction_check;
-    const curveRatio = check?.kind === "capacity" && check.comparison?.status === "recorded"
-      && positive(check.comparison.current) && positive(check.comparison.actual)
-      ? check.comparison.actual / check.comparison.current
-      : opener && check?.kind === "capacity" ? typedInCurveRatio(opener, check) : null;
+    const curve = openingCurveComparison(opener);
+    const curveRatio = curve ? curve.actual / curve.expected : null;
 
     const followedPlan = opener && opener.force_recording?.decision?.overridden !== true
       && (!positive(opener.manual_load_kg) || isTypedIn(opener)) && positive(opener.prescribed_load_kg)
@@ -114,10 +124,13 @@ export function sessionAwardMetrics({ before = [], reps = [], grip, targetTime, 
     } : null;
 
     const prev = opener ? previousOpener(before, opener, grip, hand, targetTime) : null;
-    const lastTime = prev ? {
+    // Compare both openings on one interval. If acquisition was never
+    // recorded, a change in timing method cannot establish improvement.
+    const pair = prev ? comparableCapacityHistory([prev, opener]) : [];
+    const lastTime = pair.length === 2 ? {
       forceRatio: heldForce(opener, ["measured_force", ...TYPED_IN])
         / heldForce(prev, ["measured_force", "legacy_measured", ...TYPED_IN]),
-      timeRatio: opener.actual_time_s / prev.actual_time_s,
+      timeRatio: pair[1].actual_time_s / pair[0].actual_time_s,
       previousDate: prev.date,
     } : null;
 

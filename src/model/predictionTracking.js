@@ -2,7 +2,10 @@ import { trainingDayContext } from './trainingDayContext.js';
 // Prospective, versioned experiments. This module never supplies a training
 // recommendation. Models are frozen at session start, predictions before holds.
 import { prescription, buildFreshLoadMap } from './prescription.js';
-import { THREE_EXP_TAUS, predForceThreeExp, buildThreeExpPriors } from './threeExp.js';
+import { forecastCurveVersion, forecastExclusion } from './forecastEligibility.js';
+import { firstSessionEvidence } from './firstSessionEvidence.js';
+import { isPotentiationMeasurement } from './potentiationRfd.js';
+import { CURVE_MODEL_VERSION, THREE_EXP_TAUS, predForceThreeExp, buildThreeExpPriors } from './threeExp.js';
 import { buildPhysModel } from './repCurveData.js';
 import { PHYS_MODEL_DEFAULT, predictRepTimes } from './fatigue.js';
 import { zoneOf } from './zones.js';
@@ -118,7 +121,7 @@ function preSessionTimes(models, loadKg, rest, count) {
 export function preparePrediction(models, prefix, { loadKg, target, rest, preparedAt }) {
   if (!models) return null;
   return copy({ version: 1, experiment: PREDICTION_EXPERIMENT, mode: 'shadow',
-    build: process.env.REACT_APP_BUILD_SHA || 'local', prepared_at: preparedAt,
+    curve_version: CURVE_MODEL_VERSION, build: process.env.REACT_APP_BUILD_SHA || 'local', prepared_at: preparedAt,
     // Store the additional grid once on the opening hold, not on every rep.
     models: prefix.length ? { ...models, adaptive: undefined } : models,
     ...(!prefix.length ? { adaptive_planned: { current: timeAt(models.current, loadKg),
@@ -214,7 +217,10 @@ export function predictionMetrics(rows, model) {
 }
 
 const scores = rows => ({ current: predictionMetrics(rows, 'current'), candidate: predictionMetrics(rows, 'candidate') });
-export function summarizePredictions(history) {
+export function summarizePredictions(history, { currentFreshOnly = false } = {}) {
+  const order = currentFreshOnly ? firstSessionEvidence((history || []).filter(r => !isPotentiationMeasurement(r))) : null;
+  const historicalDates = new Set(), historicalVersions = {};
+  let historicalCount = 0;
   const contextFor = trainingDayContext(history || []);
   const exclusions = {}, force = [], recovery = [], plannedForce = [], plannedRecovery = [];
   const adaptiveForce = [], adaptivePlanned = [], preSessionRecovery = [], prescriptionStages = [];
@@ -249,6 +255,18 @@ export function summarizePredictions(history) {
     if (c?.status !== 'recorded' || !Number.isFinite(c.current)
       || (p.kind === 'recovery' && !Number.isFinite(c.candidate))) {
       skip(c?.reason || 'unavailable'); continue;
+    }
+    if (currentFreshOnly && p.kind === 'capacity') {
+      const version = forecastCurveVersion(r);
+      historicalDates.add(r.date);
+      historicalCount++;
+      historicalVersions[version] = (historicalVersions[version] || 0) + 1;
+      const issue = forecastExclusion(r, order);
+      if (issue) { skip(issue); continue; }
+      if (version !== 'v' + CURVE_MODEL_VERSION) {
+        skip(version === 'unknown' || version === 'conflict' ? 'unverified_curve_version' : 'different_curve_version');
+        continue;
+      }
     }
     const row = { id: r.id, date: r.date, grip: r.grip, hand: r.hand, domain: zoneOf(r.target_duration),
       observedDomain: zoneOf(r.actual_time_s), rep: r.rep_num,
@@ -306,6 +324,10 @@ export function summarizePredictions(history) {
     .map(key => [key, Object.fromEntries([...new Set(rows.map(r => r[key]))].map(value =>
       [value, scores(rows.filter(r => r[key] === value))]))]));
   return { experiment: PREDICTION_EXPERIMENT, retiredComparison: 'fresh_openers_are_now_incumbent', status: 'review_required_before_any_model_change',
+    ...(currentFreshOnly ? {
+      openingScope: { curveVersion: CURVE_MODEL_VERSION, freshOnly: true },
+      historicalOpeners: { days: historicalDates.size, observations: historicalCount, versions: historicalVersions },
+    } : {}),
     dates, days: dates.length, checkpoints: Math.floor(dates.length / REVIEW_DAYS),
     daysToNextCheckpoint: REVIEW_DAYS - dates.length % REVIEW_DAYS,
     diagnostics: { force: breakdown(force), recovery: breakdown(recovery),

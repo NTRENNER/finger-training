@@ -1,4 +1,5 @@
 import { renderHook, act } from '@testing-library/react';
+import { curveFitReps } from '../../model/load.js';
 import { useTindeq, TINDEQ_NOTIFY, CMD_START, CMD_STOP, STREAM_ABANDON_MS, RECONNECT_DELAYS_MS } from '../tindeq.js';
 
 async function setup(targetKg = null, options) {
@@ -195,17 +196,82 @@ test('light attempts that never acquire target still end on confirmed release', 
 
 
 
-test('timed low-target warmups retain their existing start and release rules', async () => {
-  const { packet, onStart, onEnd } = await setup(2.5, { endOnTargetDrop: false });
-  packet([[0, 2.5], [500, 2.5]]);
-  expect(onStart).not.toHaveBeenCalled();
-  packet([[1000, 4], [1500, 4], [2000, 4], [2500, 4], [3000, 2.5], [3500, 2.5], [4000, 2.5]]);
-  expect(onStart).toHaveBeenCalledTimes(1);
-  expect(onEnd).toHaveBeenCalledTimes(1);
+describe.each(['automatic', 'manual'])('%s targeted recording', mode => {
+  test.each([0, 50, 150, 250, 300, 500])('%i ms inside tolerance needs sustained acquisition for curve credit', async spikeMs => {
+    const { view, packet, onEnd } = await setup(20);
+    if (mode === 'manual') {
+      await act(async () => {
+        await view.result.current.stopAutoDetect();
+        await view.result.current.startMeasuring();
+      });
+    }
+
+    // 100 Hz. Include both endpoints so the 300 ms case really spans 300 ms.
+    // Release acquired attempts before the post-failure backstop.
+    const qualified = spikeMs >= 300;
+    const releaseMs = qualified ? 10000 : 20000;
+    let samples = [];
+    for (let ms = 0; ms <= releaseMs + 1000; ms += 10) {
+      const spike = spikeMs > 0 && ms <= 500 + spikeMs;
+      const kg = ms < 500 ? 5 + 0.025 * ms : spike ? 20.2 : ms < releaseMs ? 15 : 0;
+      samples.push([ms, kg]);
+      if (samples.length === 10 || ms === releaseMs + 1000) {
+        packet(samples);
+        samples = [];
+      }
+    }
+    expect(onEnd).toHaveBeenCalledTimes(mode === 'automatic' ? 1 : 0);
+    let stats = onEnd.mock.calls[0]?.[0];
+    if (mode === 'manual') {
+      await act(async () => { stats = await view.result.current.stopMeasuring(); });
+    }
+    expect(stats).toMatchObject({
+      failureValid: qualified,
+      endReason: qualified ? 'target_force_failure' : 'target_not_reached',
+      forceRecording: { capacity_eligible: qualified, activity: { duration_s: releaseMs / 1000 },
+        capacity_end_reason: qualified ? 'sustained_force_loss' : 'target_not_reached' },
+    });
+    expect(stats.forceRecording.force_loss.startTs).toBe(qualified ? 0 : null);
+    expect(stats.forceRecording.sustained_acquisition_s).toBe(qualified ? 0.5 : null);
+    expect(stats.forceRecording.ramp_duration_s).toBe(spikeMs > 0 ? 0.5 : undefined);
+    expect(stats.avgForce > 15).toBe(spikeMs > 0);
+    const saved = { date: '2026-12-08', grip: 'Micro', hand: 'L', session_id: 'a',
+      rep_num: 1, set_num: 1, target_duration: 20, actual_time_s: stats.actualTime,
+      avg_force_kg: stats.avgForce, peak_force_kg: stats.peakForce,
+      failure_valid: stats.failureValid, end_reason: stats.endReason, force_recording: stats.forceRecording };
+    expect(curveFitReps([saved])).toHaveLength(qualified ? 1 : 0);
+  });
 });
 
+test('acquiring in tolerance without reaching the exact target preserves activity without an average', async () => {
+  const { packet, onEnd } = await setup(20);
+  feed(packet, 0, 4000, ms => ms < 3000 ? 19 : 0);
+  expect(onEnd.mock.calls[0][0]).toMatchObject({ avgForce: null, failureValid: false,
+    forceRecording: { capacity_eligible: false, sustained_acquisition_s: 0,
+      activity: { duration_s: 3, avg_force_kg: 19 } } });
+});
 
+test('a brief crossing followed by sustained acquisition keeps the original averaging window', async () => {
+  const { packet, onEnd } = await setup(20);
+  packet([[0, 5], [500, 20], [600, 15], [1000, 20], [1500, 20], [2000, 0], [2500, 0], [3000, 0]]);
+  const stats = onEnd.mock.calls[0][0];
+  expect(stats).toMatchObject({ failureValid: true, actualTime: 1.5,
+    forceRecording: { activity: { duration_s: 2 }, ramp_duration_s: 0.5, sustained_acquisition_s: 1, capacity_eligible: true } });
+  expect(stats.avgForce).toBeCloseTo((20 * 1.1 + 15 * 0.4) / 1.5);
+});
 
+test.each([1, 2.5, 2.7, 3.9])('a timed %s kg warm-up starts at target and waits for physical release', async target => {
+  const { view, packet, onStart, onEnd } = await setup(target, { endOnTargetDrop: false });
+  packet([[0, 0.1], [500, 0.2]]);
+  expect(onStart).not.toHaveBeenCalled();
+  packet([[1000, target], [1500, target]]);
+  expect(onStart).toHaveBeenCalledTimes(1);
+  packet([[2000, target], [2500, target], [3000, target], [3500, target], [4000, target]]);
+  expect(onEnd).not.toHaveBeenCalled();
+  expect(view.result.current.forceLoss).toBeNull();
+  packet([[4500, 0], [5000, 0], [5500, 0]]);
+  expect(onEnd).toHaveBeenCalledTimes(1);
+});
 
 test('rest release watching is bounded and cannot stop a newer rep stream', async () => {
   const { view, packet, commands } = await setup(25);
@@ -355,7 +421,7 @@ test('confirmed loss freezes hold time, records weaker work until release, and t
   expect(stats.actualTime).toBeGreaterThanOrEqual(3);
   expect(stats.actualTime).toBeLessThan(3.4);
   expect(stats).toMatchObject({failureValid:true,endReason:'target_force_failure',
-    forceRecording:{failure_policy:{version:12},recording_stop_reason:'release',
+    forceRecording:{failure_policy:{version:13},recording_stop_reason:'release',
       capacity_end_reason:'sustained_force_loss',activity:{duration_s:9.1}}});
   feed(packet,10200,11000,()=>25);
   expect(onStart).toHaveBeenCalledTimes(2);
@@ -371,7 +437,7 @@ test.each([2.5,5,6,25])('a two-second adjustment at target %s survives; zero rel
   packet([[10100,0]]);
   expect(onEnd).toHaveBeenCalledTimes(1);
   expect(onEnd.mock.calls[0][0]).toMatchObject({actualTime:9.1,failureValid:true,
-    forceRecording:{capacity_end_reason:'release',failure_policy:{version:12}}});
+    forceRecording:{capacity_end_reason:'release',failure_policy:{version:13}}});
 });
 test('Continue keeps the same trace and records a later genuine failure', async () => {
   const { view, packet, onEnd } = await setup(25);

@@ -159,7 +159,7 @@ export function ZoneSessionHistoryModal({
               const prescribed = ZONE6.find(item => item.key === session.prescribedZoneKey);
               const loadDelta = Number.isFinite(session.loadDeltaKg)
                 ? signed(toDisp(session.loadDeltaKg, unit), ` ${unit} vs prior`)
-                : "First session in zone";
+                : index === sessions.length - 1 ? "First session in zone" : "Different opening hands";
               const timeDelta = Number.isFinite(session.actualDeltaS)
                 ? signed(session.actualDeltaS, "s vs prior")
                 : "No prior comparison";
@@ -217,7 +217,7 @@ export function ZoneSessionHistoryModal({
                       detail={loadDelta}
                     />
                     <Metric
-                      label="Opening rep"
+                      label={session.openingHands.length ? `Opening rep · ${session.openingHands.join("/")}` : "Opening rep"}
                       value={`${formatSeconds(session.openingActualS)} / ${formatSeconds(session.targetS)}s`}
                       detail={`${ratioPct}% target · ${timeDelta}`}
                       color={ratioColor}
@@ -241,7 +241,7 @@ export function ZoneSessionHistoryModal({
           lineHeight: 1.4,
           padding: "9px 16px 11px",
         }}>
-          Sessions are listed where the opening rep landed; a miss within 5% of the target stays in the prescribed zone. Opening rep is the mean first fresh rep for the selected hand view. Changes compare with the previous session in this zone.
+          The opening hold sets the zone. A miss within 5% stays in the prescribed zone. Pooled openings average the hands shown. Changes compare with the prior session in this zone only when the same hands opened.
           {measuredOnly ? " Only valid measured-force workouts are included." : ""}
         </div>
       </div>

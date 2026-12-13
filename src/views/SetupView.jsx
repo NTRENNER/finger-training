@@ -45,7 +45,7 @@
 // activities still flow through SetupView for SessionPlanCard's
 // today-climb fatigue read, but the capture UI no longer sits here.
 
-import React, { useMemo } from "react";
+import React, { useMemo, useRef, useState } from "react";
 
 import { C } from "../ui/theme.js";
 import { Btn, PageFrame } from "../ui/components.jsx";
@@ -55,7 +55,8 @@ import { BwPrompt } from "./BodyWeightEntry.jsx";
 import { buildThreeExpPriors } from "../model/threeExp.js";
 import { SessionPlanCard } from "./cards/SessionPlanCard.jsx";
 import { GripCoverageSelector } from "./cards/GripCoverageSelector.jsx";
-import { configForGrip } from "../lib/sessionConfig.js";
+import { configForGrip, isCurrentPlan } from "../lib/sessionConfig.js";
+import { today } from "../util.js";
 
 // ────────────────────────────────────────────────────────────────
 // SETUP VIEW
@@ -95,7 +96,23 @@ export function SetupView({
   volumeReady = true,
   pilotEnrollment = null,
 }) {
+  const pending = useRef(null);
+  const [refresh, setRefresh] = useState(0);
   const handleGrip = (g) => setConfig(c => configForGrip(c, g));
+  const applyPlan = (plan, day) => {
+    const { grip, hand } = config;
+    // Yesterday's readiness report cannot serve as today's self-report.
+    const newDay = pending.current && pending.current.day !== day;
+    pending.current = { plan, day, history, grip, hand };
+    setConfig(c => c.grip === grip && c.hand === hand
+      ? { ...c, ...plan, ...(newDay ? { cooked: null, adjustLoadForFatigue: false } : {}) } : c);
+  };
+  const handleStart = () => {
+    // A suspended device can deliver the tap before its wake-up timers.
+    // Show the refreshed choice first. Only another tap may start it.
+    if (!isCurrentPlan(pending.current, config, history, today())
+      || onStart(config, pending.current) === false) setRefresh(n => n + 1);
+  };
 
   const threeExpPriors = useMemo(() => buildThreeExpPriors(history), [history]);
 
@@ -111,8 +128,9 @@ export function SetupView({
   const plannerFooter = (
     <section aria-label="Start your session" style={{ marginTop: 24, paddingTop: 20, borderTop: `1px solid ${C.border}` }}>
       {connectSlot}
+      {refresh > 0 && <p role="status">Your plan was refreshed. Review it before starting.</p>}
       <Btn
-        onClick={onStart}
+        onClick={handleStart}
         disabled={!config.grip}
         style={{ width: "100%", padding: "16px 0", fontSize: 17, borderRadius: 12 }}
       >
@@ -129,6 +147,7 @@ export function SetupView({
           renders. This consolidated path keeps the slider, recommended pick, and
           per-zone tiles all live in one box and stay in sync. */}
       <SessionPlanCard
+        key={refresh}
         plannerHeader={plannerHeader}
         plannerFooter={plannerFooter}
         history={history}
@@ -139,7 +158,7 @@ export function SetupView({
         activities={activities}
         GOAL_CONFIG={GOAL_CONFIG}
         unit={unit}
-        onApplyPlan={(plan) => setConfig(c => ({ ...c, ...plan }))}
+        onApplyPlan={applyPlan}
         cooked={config.cooked}
         adjustLoadForFatigue={config.adjustLoadForFatigue === true}
         onAdjustLoadChange={(v) => setConfig(c => ({ ...c, adjustLoadForFatigue: v }))}

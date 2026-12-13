@@ -331,7 +331,8 @@ export function enqueueReps(reps) {
   const q = loadLS(LS_QUEUE_KEY) || [];
   const existing = new Set(q.map(r => r.id));
   const toAdd = reps.filter(r => r.id && !existing.has(r.id));
-  if (toAdd.length > 0) saveLS(LS_QUEUE_KEY, [...q, ...toAdd]);
+  // An insert may fail AFTER the user edited its local row.
+  return toAdd.length === 0 || saveLS(LS_QUEUE_KEY, [...q, ...applyPendingUpdates(toAdd)]);
 }
 
 // Attempt to push every queued rep; remove each one on success or on
@@ -359,12 +360,19 @@ export function enqueueReps(reps) {
 // by enqueueReps could be silently overwritten out of the queue.
 // Single-flight + a fresh re-read at save time close both holes.
 let flushQueueInFlight = false;
+let flushQueueAgain = false;
 
 export async function flushQueue() {
-  if (flushQueueInFlight) return 0;
+  if (flushQueueInFlight) { flushQueueAgain = true; return 0; }
   flushQueueInFlight = true;
   try {
-    return await flushQueueOnce();
+    // A second hand correction can arrive while the first is uploading.
+    let total = 0;
+    do {
+      flushQueueAgain = false;
+      total += await flushQueueOnce();
+    } while (flushQueueAgain);
+    return total;
   } finally {
     flushQueueInFlight = false;
   }
@@ -441,7 +449,7 @@ async function flushQueueOnce() {
 //
 // Entry shapes:
 //   { kind: "rep",     id,         updates, ts }
-//   { kind: "session", sessionKey, updates, ts }
+//   { kind: "session", sessionKey, ids?, updates, ts }
 // Same-target entries merge (later updates win key-by-key), so
 // editing the same rep twice offline yields one entry with the
 // combined patch.
@@ -451,6 +459,13 @@ export const LS_UPDATE_QUEUE_KEY = "ft_update_queue";
 const updateTargetKey = (e) =>
   e.kind === "rep" ? `rep:${e.id}` : `session:${e.sessionKey}`;
 
+// New session edits capture the affected ids, including inserts still in
+// flight. Older entries only identified a session and must still replay.
+function targetsRep(entry, row) {
+  if (entry.kind === "rep") return row.id === entry.id;
+  return entry.ids ? entry.ids.includes(row.id) : (row.session_id || row.date) === entry.sessionKey;
+}
+
 export function enqueueRepUpdate(entry) {
   if (!entry || (entry.kind === "rep" && !entry.id)
       || (entry.kind === "session" && !entry.sessionKey)) return;
@@ -459,21 +474,18 @@ export function enqueueRepUpdate(entry) {
   const existing = q.find(e => updateTargetKey(e) === key);
   const next = existing
     ? q.map(e => e === existing
-        ? { ...e, updates: { ...e.updates, ...entry.updates }, ts: Date.now() }
+        ? { ...e, ...entry, updates: { ...e.updates, ...entry.updates }, ts: Date.now() }
         : e)
     : [...q, { ...entry, ts: Date.now() }];
   saveLS(LS_UPDATE_QUEUE_KEY, next);
-  // A rep whose insert is still queued takes the edit too, so the insert
-  // cannot later restore the pre-edit values.
-  if (entry.kind === "rep") {
-    const pending = loadLS(LS_QUEUE_KEY) || [];
-    if (pending.some(r => r.id === entry.id)) {
-      saveLS(LS_QUEUE_KEY, pending.map(r => r.id === entry.id ? { ...r, ...entry.updates } : r));
-    }
+  // A queued insert must carry the edit even if its upload runs first.
+  const pending = loadLS(LS_QUEUE_KEY) || [];
+  if (pending.some(r => targetsRep(entry, r))) {
+    saveLS(LS_QUEUE_KEY, pending.map(r => targetsRep(entry, r) ? { ...r, ...entry.updates } : r));
   }
 }
 
-const insertPending = id => (loadLS(LS_QUEUE_KEY) || []).some(r => r.id === id);
+const insertPending = entry => (loadLS(LS_QUEUE_KEY) || []).some(r => targetsRep(entry, r));
 
 // Apply pending edits over an array of cloud-fetched reps so the
 // reconcile's setHistory can't revert an edit that hasn't synced yet.
@@ -485,12 +497,12 @@ export function applyPendingUpdates(reps) {
   const sessionPatches = new Map();
   for (const e of q) {
     if (e.kind === "rep" && e.id) repPatches.set(e.id, e.updates);
-    if (e.kind === "session" && e.sessionKey) sessionPatches.set(e.sessionKey, e.updates);
+    if (e.kind === "session" && e.sessionKey) sessionPatches.set(e.sessionKey, e);
   }
   return reps.map(r => {
     let out = r;
     const sp = sessionPatches.get(r.session_id || r.date);
-    if (sp) out = { ...out, ...sp };
+    if (sp && targetsRep(sp, r)) out = { ...out, ...sp.updates };
     const rp = r.id ? repPatches.get(r.id) : null;
     if (rp) out = { ...out, ...rp };
     return out;
@@ -542,12 +554,24 @@ async function flushUpdateQueueOnce() {
         if (!ownsLocalSession(owner)) return done.size;
         // Before its insert lands (queued, or still in flight), an update
         // matches no row and has not happened; keep it until it applies.
-        if (!error && data?.length && !insertPending(e.id)) done.add(updateTargetKey(e));
+        if (!error && data?.length && !insertPending(e)) done.add(updateTargetKey(e));
       } else if (e.kind === "session") {
-        const { error } = await supabase.from("reps")
-          .update(e.updates).eq("user_id", owner).eq("session_id", e.sessionKey);
+        const deleted = new Set(loadLS(LS_REP_DELETED_KEY) || []);
+        const ids = e.ids?.filter(id => !deleted.has(id));
+        if (ids && !ids.length) {
+          done.add(updateTargetKey(e));
+          continue;
+        }
+        const query = supabase.from("reps").update(e.updates).eq("user_id", owner);
+        const { data, error } = await (ids
+          ? query.in("id", ids)
+          : query.eq("session_id", e.sessionKey)).select("id");
         if (!ownsLocalSession(owner)) return done.size;
-        if (!error) done.add(updateTargetKey(e));
+        // No error can mean zero matches, or just the reps already online.
+        // A stale insert can also be in flight when the patch succeeds.
+        if (error || !data?.length || insertPending(e)) continue;
+        const matched = new Set(data.map(row => row.id));
+        if (!ids || ids.every(id => matched.has(id))) done.add(updateTargetKey(e));
       }
     } catch {
       // Network-level failure — keep the entry for the next flush.

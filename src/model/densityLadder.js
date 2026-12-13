@@ -51,13 +51,15 @@ import { isPotentiationMeasurement } from './potentiationRfd.js';
 // not advance a fresh-load rung. Legacy rows retain their actual measured load.
 
 import { isCapacityEvidenceRep } from "./forceRecording.js";
-import { zoneOf } from "./zones.js";
+import { zoneOf, ZONE_REF_T } from "./zones.js";
 import { prescribedLoad, effectiveLoad, isFirstSetRep } from "./load.js";
 import { recordedAdjustment } from "./cookedScaling.js";
 // Engine bounds + shortfall test (July 2026 — see the RE-PIN GUARD
 // comment below). prescription.js does not import this module, so the
 // dependency is acyclic.
-import { loadBounds, isShortfall, SHORTFALL_TOL, EMPIRICAL_LOOKBACK_DAYS } from "./prescription.js";
+import {
+  loadBounds, plannedLoadBounds, limitPlannedLoad, isShortfall, SHORTFALL_TOL, EMPIRICAL_LOOKBACK_DAYS,
+} from "./prescription.js";
 import { progressionSetEvidence, recordedSessionPrescription } from "./progressionEvidence.js";
 
 // Bump when the ladder's load or rung decision can change for the same
@@ -65,7 +67,8 @@ import { progressionSetEvidence, recordedSessionPrescription } from "./progressi
 // 2 (2026-12-10): typed-in and planned loads are complete progression evidence.
 // 3 (2026-12-10): the first session after a break restarts the ladder.
 // 4 (2026-12-10): a pinned load never sits below demonstrated capacity.
-export const PROGRESSION_VERSION = 4;
+// 5 (2026-12-13): enforce ceilings after recalibration and on return.
+export const PROGRESSION_VERSION = 5;
 
 export const LADDER_MIN_REPS = 4;
 export const LADDER_MAX_REPS = 6;
@@ -118,7 +121,16 @@ export function daysAwayFromGrip(history, grip, today) {
   return days > LADDER_BREAK_DAYS ? { days, lastDate: last } : null;
 }
 
-function returnLadder(history, grip, away, expectedHands) {
+// Keep only the numeric limits. Resolution happens later, with no history,
+// and ladder receipts must remain serializable.
+function limitsFor(history, grip, hands, targetDuration) {
+  return Object.fromEntries(hands.map(h => {
+    const { peakCapKg, floorKg, endCeilKg } = plannedLoadBounds(history, h, grip, targetDuration);
+    return [h, { peakCapKg, floorKg, endCeilKg }];
+  }));
+}
+
+function returnLadder(history, grip, away, expectedHands, targetDuration) {
   const hands = Array.isArray(expectedHands) && expectedHands.length > 0
     ? [...new Set(expectedHands.filter(h => h === "L" || h === "R"))]
     : [...new Set((history || []).filter(r => r?.grip === grip && r.date === away.lastDate && isTrainingRow(r))
@@ -131,6 +143,7 @@ function returnLadder(history, grip, away, expectedHands) {
     decision: "return",
     basis: {
       date: away.lastDate, daysAway: away.days,
+      limitsByHand: limitsFor(history, grip, hands, targetDuration),
       expectedHands: hands, missingHands: [], earlierSessionHands: [], shortfallHands: [],
       overshootHands: [], boundedByHand: {}, droppedByHand: {}, firstRepSecByHand: {},
       lastRepSecByHand: {}, repCountByHand: {}, unevenRepCounts: false, incomplete: false,
@@ -230,7 +243,8 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
   if (!grip || !zoneKey) return null;
   // `today` (the plan's local date) enables the return-after-a-break rule.
   const away = today ? daysAwayFromGrip(history, grip, today) : null;
-  if (away) return returnLadder(history, grip, away, expectedHands);
+  // A return uses the duration being planned, not the one before the break.
+  if (away) return returnLadder(history, grip, away, expectedHands, opts.targetDuration ?? ZONE_REF_T[zoneKey]);
   const sess = latestSessionInZone(firstTrainingSessionRows(history), grip, zoneKey);
   if (!sess) return null;
 
@@ -447,25 +461,30 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
   // so each new session was incomplete again. Measured 37.5 lb for 62 s
   // put the floor at that load. On the owner's pilot days it raised 75 of
   // 415 pins, mostly by about a pound.
+  const limitsByHand = limitsFor(history, grip, requiredHands, T);
   const boundedByHand = {};
   const flooredByHand = {};
   for (const [h, kg] of Object.entries(loadByHand)) {
-    const b = loadBounds(history, h, grip, T);
-    let bounded = kg;
-    if (b.floorKg != null && bounded < b.floorKg) {
-      bounded = b.floorKg;
-      flooredByHand[h] = { from: kg, to: round1(Math.min(b.floorKg, b.peakCapKg ?? Infinity)) };
+    // Keep earned pins on the original ladder interval. Reconciliation
+    // for a mixed recording history can lengthen a measured hold. It may
+    // constrain the final load, but should never earn a higher pin.
+    const pin = loadBounds(history, h, grip, T).capValue(kg);
+    const checked = limitPlannedLoad(pin, limitsByHand[h]);
+    if (checked == null) {
+      loadByHand[h] = null;
+      continue;
     }
-    if (b.peakCapKg != null && bounded > b.peakCapKg) bounded = b.peakCapKg;
-    if (b.endCeilKg != null) {
-      const ec = b.floorKg != null ? Math.max(b.endCeilKg, b.floorKg) : b.endCeilKg;
-      if (bounded > ec) bounded = ec;
-    }
-    bounded = round1(bounded);
+    const bounded = round1(checked);
     if (bounded < kg) boundedByHand[h] = { from: kg, to: bounded };
-    if (flooredByHand[h] && bounded <= kg) delete flooredByHand[h];
-    else if (flooredByHand[h]) flooredByHand[h].to = bounded;
+    if (bounded > kg) flooredByHand[h] = { from: kg, to: bounded };
     loadByHand[h] = bounded;
+  }
+  // Overshoots normally retain at least the previous load. If that minimum
+  // itself violates a ceiling, the ceiling wins and the Why line needs to know.
+  for (const h of overshootHands) {
+    const kg = previousLoadByHand[h];
+    const capped = limitPlannedLoad(kg, limitsByHand[h]);
+    if (capped != null && capped < kg) boundedByHand[h] = { from: kg, to: capped };
   }
 
   return {
@@ -489,7 +508,8 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
       // Hands whose previous rep 1 ran past LADDER_OVERSHOOT_FRAC × T: no
       // pin — the next workout resolves a heavier curve load.
       overshootHands,
-      // Hands whose pin was clamped by the engine bounds: { from, to }.
+      limitsByHand,
+      // Hands whose pin or prior minimum was clamped: { from, to }.
       boundedByHand,
       // Hands whose pin was raised to demonstrated capacity: { from, to }.
       flooredByHand,
@@ -521,7 +541,9 @@ export function computeDensityLadder(history, grip, zoneKey, opts = {}) {
 export function resolveDensityLadderLoads(ladder, curveLoadByHand = {}) {
   if (!ladder) return null;
   const out = {};
-  const hands = new Set([
+  // A curve supplied for another hand cannot add an unrequested target.
+  // Keep support for historical ladders without the per-hand limits.
+  const hands = ladder.basis?.limitsByHand ? Object.keys(ladder.basis.limitsByHand) : new Set([
     ...Object.keys(ladder.previousLoadByHand || {}),
     ...Object.keys(ladder.loadByHand || {}),
     ...Object.keys(curveLoadByHand || {}),
@@ -532,10 +554,11 @@ export function resolveDensityLadderLoads(ladder, curveLoadByHand = {}) {
 
   for (const h of hands) {
     if (ladder.decision === "return") {
-      const curve = Number(curveLoadByHand?.[h]);
+      const curve = limitPlannedLoad(Number(curveLoadByHand?.[h]), ladder.basis?.limitsByHand?.[h]);
       if (curve > 0) out[h] = round1(curve * (1 - LADDER_RECALIBRATION_STEP_FRAC));
       continue;
     }
+    if (ladder.loadByHand?.[h] === null) continue;
     const pinned = Number(ladder.loadByHand?.[h]);
     if (pinned > 0) {
       out[h] = round1(pinned);
@@ -548,7 +571,7 @@ export function resolveDensityLadderLoads(ladder, curveLoadByHand = {}) {
       const ceiling = previous * (1 - LADDER_RECALIBRATION_STEP_FRAC);
       out[h] = round1(curve > 0 ? Math.min(curve, ceiling) : ceiling);
     } else if (overshootHands.has(h) && previous > 0) {
-      // Never lighter than the load just held; at most one capped step up.
+      // Retain the load just held unless a ceiling requires a reduction.
       const ceiling = previous * (1 + LADDER_OVERSHOOT_MAX_STEP_FRAC);
       out[h] = round1(curve > 0 ? Math.min(Math.max(curve, previous), ceiling) : previous);
     } else if (curve > 0) {
@@ -556,6 +579,13 @@ export function resolveDensityLadderLoads(ladder, curveLoadByHand = {}) {
     }
   }
 
+  // Pins, missing curves, shortfall fallback and the overshoot minimum
+  // all meet the same ceiling here. Never lift a deliberate reduction.
+  for (const [h, kg] of Object.entries(out)) {
+    const bounded = limitPlannedLoad(kg, ladder.basis?.limitsByHand?.[h]);
+    if (bounded > 0) out[h] = bounded;
+    else delete out[h];
+  }
   return Object.keys(out).length > 0 ? out : null;
 }
 

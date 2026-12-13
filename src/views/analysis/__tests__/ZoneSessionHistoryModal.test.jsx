@@ -57,3 +57,15 @@ test("lists a session where its opening hold landed and labels a different presc
   render(<ZoneSessionHistoryModal history={history} grip="Crusher" zoneKey="endurance" unit="kg" onClose={() => {}} />);
   expect(screen.getByText("No sessions landed in this zone")).toBeInTheDocument();
 });
+
+test("distinguishes opening hands from hands trained when the prior opening is incomparable", () => {
+  const history = [
+    rep("old", "2026-07-01", 220, 10), rep("old", "2026-07-01", 220, 14, { hand: "R" }),
+    rep("now", "2026-07-08", 220, 10), rep("now", "2026-07-08", 100, 14, { hand: "R", rep_num: 2 }),
+  ];
+  render(<ZoneSessionHistoryModal history={history} grip="Crusher" zoneKey="endurance" measuredOnly unit="kg" />);
+  expect(screen.getByText("Opening rep · L")).toBeInTheDocument();
+  expect(screen.getByText("Different opening hands")).toBeInTheDocument();
+  expect(screen.getAllByText("First session in zone")).toHaveLength(1);
+  expect(screen.queryByText(/kg vs prior/)).not.toBeInTheDocument();
+});

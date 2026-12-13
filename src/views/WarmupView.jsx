@@ -19,7 +19,7 @@ import { creditedSeconds } from "./forceProtection.jsx";
 // persists in localStorage via LS_WARMUP_MODE_KEY.
 //
 // Hang step lifecycle:
-//   - User pulls; force-threshold auto-detect (≥4 kg) triggers the
+//   - User pulls; load-aware force detection triggers the
 //     hold timer.
 //   - The hold timer counts up; ForceGauge shows live force vs target.
 //   - At targetSec, the rep auto-advances (endRepAndRequireRelease
@@ -35,7 +35,7 @@ import { creditedSeconds } from "./forceProtection.jsx";
 //   preview        — protocol overview, mode toggle, Start button
 //   swap-prompt    — between Crusher and Micro: "Swap Tindeq to Micro"
 //   hang-armed     — auto-detect armed, waiting for user to pull
-//   hang-active    — hold timer counting up (force ≥ 4 kg)
+//   hang-active    — hold timer counting up
 //   rest           — finger-recovery countdown showing the whole-body
 //                    movement; advances on its own, and the next hang
 //                    starts on your pull, so finishing the movement
@@ -112,7 +112,7 @@ export function WarmupView({ visible = true, history, bodyWeightKg, tindeq, unit
   // swap-prompt was removed: the "swap to the other gripper" affordance
   // is now a persistent banner over hang-armed, cleared when the user
   // starts their next pull. No click required to resume.
-  const [phase, setPhase] = useState("preview"); // preview|hang-armed|hang-active|rest|interrupted|peak-test|potentiation|done
+  const [phase, setPhase] = useState("preview"); // preview|hang-armed|hang-active|rest|interrupted|start-failed|peak-test|potentiation|done
   const phaseRef = useRef(phase);
   const changePhase = (next) => {
     // BLE callbacks may arrive together before React renders. Transition
@@ -242,6 +242,8 @@ export function WarmupView({ visible = true, history, bodyWeightKg, tindeq, unit
     }
     handleHangComplete();
   };
+  // An interrupted pull can still observe release. A failed START never
+  // armed the stream, so leave this effect and re-enter it on Retry.
   const inSensorPhase = ["hang-armed", "hang-active", "rest", "interrupted"].includes(phase)
     && currentStep?.type === "hang";
   useEffect(() => {
@@ -251,7 +253,7 @@ export function WarmupView({ visible = true, history, bodyWeightKg, tindeq, unit
       () => onRepStartRef.current?.(),
       stats => onRepEndRef.current?.(stats),
       { endOnTargetDrop: false },
-    )).catch(() => { if (!disposed) changePhase("interrupted"); });
+    )).catch(() => { if (!disposed) changePhase("start-failed"); });
     return () => {
       disposed = true;
       Promise.resolve(tindeq.stopAutoDetect()).catch(() => {});
@@ -547,7 +549,7 @@ export function WarmupView({ visible = true, history, bodyWeightKg, tindeq, unit
     <Btn onClick={() => tindeq?.connect?.()} disabled={tindeq?.reconnecting}>Connect Tindeq</Btn>
   </div>;
 
-  if (phase === "interrupted") {
+  if (phase === "interrupted" || phase === "start-failed") {
     return stage(<>
       <div role="status" style={{ color: C.yellow, fontSize: 18, fontWeight: 700 }}>Warm-up paused</div>
       {connectionNotice}

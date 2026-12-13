@@ -1,3 +1,4 @@
+import { includeRedoAttempts, recordedRedoAttempts } from "../repRedo.js";
 import {
   buildFingerTrainingLoad,
   isFingerTrainingLoadRep,
@@ -64,4 +65,29 @@ test("training load defaults to every week since the selected scope began", () =
   expect(result.rows).toHaveLength(30);
   expect(result.rows[0].week).toBe("2026-04-06");
   expect(result.rows.at(-1).week).toBe("2026-10-26");
+});
+
+test("retained redo work counts once, even when the opening rep is excluded from capacity", () => {
+  const prior = { duration_s: 15, impulse_kg_s: 150 };
+  const final = { duration_s: 30, impulse_kg_s: 300 };
+  const redo = rep({ actual_time_s: 30, avg_force_kg: 10, force_recording: {
+    capacity_eligible: false, redo_attempts: [{ actualTime: 15, avgForce: 10, forceRecording: { activity: prior } }],
+    activity: { duration_s: 45, impulse_kg_s: 450 }, last_attempt_activity: final,
+  } });
+  expect(buildFingerTrainingLoad([redo]).rows[0]).toMatchObject({ tutS: 45, volumeKgS: 450, sessions: 1 });
+  const manual = { ...redo, avg_force_kg: null, manual_load_kg: 12, load_provenance: "nominal_setting",
+    force_recording: { ...redo.force_recording, activity: prior, last_attempt_activity: null } };
+  expect(buildFingerTrainingLoad([manual]).rows[0]).toMatchObject({ tutS: 45, volumeKgS: 510, sessions: 1 });
+  const missing = { ...manual, manual_load_kg: null, actual_time_s: 0 };
+  expect(buildFingerTrainingLoad([missing]).rows[0]).toMatchObject({ tutS: 15, volumeKgS: 150 });
+});
+
+test("new redos retain each entered and accepted setting without applying it to an unknown older attempt", () => {
+  const first = rep({ actual_time_s: 5, avg_force_kg: null, manual_load_kg: 12, load_provenance: "nominal_setting",
+    force_recording: { redo_attempts: [{ actualTime: 8 }] } });
+  const second = rep({ actual_time_s: 10, avg_force_kg: null, prescribed_load_kg: 10, load_provenance: "prescription_only",
+    force_recording: includeRedoAttempts({}, recordedRedoAttempts(first), true).forceRecording });
+  const last = rep({ actual_time_s: 15, avg_force_kg: 8,
+    force_recording: includeRedoAttempts({}, recordedRedoAttempts(second), true).forceRecording });
+  expect(buildFingerTrainingLoad([last]).rows[0]).toMatchObject({ tutS: 38, volumeKgS: 280, sessions: 1 });
 });

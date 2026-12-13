@@ -57,4 +57,12 @@ Observational associations must not be represented as established causal relatio
 
 An opening hold can inform the strength-duration curve. Later work can document training volume. A Peak Test can document maximum force. Keep what was planned, what was recorded and what each analysis used distinguishable. An audit should be able to explain the difference for each effort, including one recorded without a gauge.
 
+**Every performance claim should identify what it is being compared against.**
+
+Name the reference next to the result. An athlete holding 14.2 kg for 70 seconds against a 15 kg plan and a 12 kg curve estimate is 0.8 kg below plan and 2.2 kg above the curve. Neither comparison establishes improvement over an earlier effort. For that claim, match the grip, hand, load or duration, timing convention and training context. If a fair comparison is unavailable, show the work and explain the gap.
+
+**Consistency across the entire application is our next major development objective.**
+
+Follow one effort from planning and Start through recording, History, Analysis and research. Preserve its source, timing, actual work and the plan shown at the time. Screens answering the same question should use the same evidence and calculation. When two views answer different questions, name each comparison. Test both hand filters, the combined view, device and manual sessions, edits and offline recovery together.
+
 Grip Lab should continuously learn from every valid training effort without feeling obligated to offer advice after every workout.

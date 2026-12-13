@@ -5,6 +5,34 @@ governs every change to how the app measures, models and recommends finger
 training. Change this document, with a version note, before changing the
 rules it sets.
 
+## December 13, 2026 · Consistency corrections
+
+Follow the [governing principles](training-philosophy.md#governing-principles).
+The owner authorized the review corrections during the freeze. The change
+takes effect per client on adoption of the new build. Do not infer a
+version from a calendar date. Preserve earlier decisions and measurements.
+
+- Curve v4 retains the same three exponentials, prior, fit and anchor.
+  History plots the engine's fit separately for each grip and hand. Show
+  the opening observations, the modeled estimate and the bounded value.
+- Recommender v3 and progression v5 close paths around existing limits.
+  Determine session order before filtering quality, respect each hand's
+  ceilings through Start and leave unsupported loads unassigned. Preserve
+  recorded loads and the 4–5–6 ladder. Bind previews to the current day,
+  history, grip and hand selection. Freeze a session once started.
+- Decision log v3 records each bound separately. Older aggregate flags
+  can be ambiguous. Avoid assigning a specific cause without evidence.
+- Failure policy v13 retains recording format v5 and the 300 ms criterion.
+  A first crossing can start the averaging window. Only sustained acquisition
+  qualifies the targeted hold. See [recording rules](rep-force-loss.md).
+- Pilot analysis v4 separates sessions and grip-days, current and earlier
+  versions, attempts at the same prescription and measured-load matches.
+  The pilot still advances once per grip per local day. Its calendar, end
+  date and review thresholds stay fixed. See the [protocol](emphasis-block-protocol.md).
+- The challenger remains offline. Preserve the earlier implementation at
+  `4f2883b` as a replay control. A rollback must retain recorded version
+  stamps, original exports and separately versioned reports.
+
 ## Goal
 
 Recommend the session with the largest expected gain in the **balanced curve

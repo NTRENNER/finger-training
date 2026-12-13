@@ -9,6 +9,9 @@ const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const r3 = v => Math.round(v * 1000) / 1000;
 const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
 const inPeriod = (r, p) => r.date >= p.start && r.date <= p.end;
+export const windowStatus = (period, asOf) =>
+  asOf < period.start ? 'upcoming' : asOf < period.end ? 'in_progress' : 'closed';
+export const isWarmupPeak = r => isValidPeakMeasurement(r) && r.force_recording.session_protocol.source === 'warmup';
 
 function precedingPeriod(block) {
   const start = Date.parse(block.start);
@@ -73,11 +76,11 @@ function summarize(hands, key) {
 }
 
 export function pilotBlockComparison({ training, reps, yardstick, blocks, grips, asOf }) {
-  const warmups = reps.filter(r => isValidPeakMeasurement(r) && r.force_recording.session_protocol.source === 'warmup');
+  const warmups = reps.filter(isWarmupPeak);
   const result = { version: 1, exploratory: true, blocks: {} };
   for (const block of blocks) {
     const before = precedingPeriod(block);
-    const status = asOf < block.start ? 'upcoming' : asOf < block.end ? 'in_progress' : 'closed';
+    const status = windowStatus(block, asOf);
     const entry = { status, before, during: { start: block.start, end: block.end }, by_grip: {} };
     result.blocks[block.id] = entry;
     if (status !== 'closed') continue;

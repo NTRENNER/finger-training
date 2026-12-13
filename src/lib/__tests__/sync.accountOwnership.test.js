@@ -21,6 +21,7 @@ beforeEach(() => {
     q.upsert = rows => { q.rows = rows; return q; };
     q.select = () => q;
     q.update = patch => { q.patch = patch; return q; };
+    q.in = (key, value) => { q.filters.push([key, value]); return q; };
     q.eq = (key, value) => { q.filters.push([key, value]); return q; };
     q.then = (resolve, reject) => Promise.resolve(execute(q)).then(resolve, reject);
     queries.push(q); return q;
@@ -124,4 +125,53 @@ test('edits for explicitly deleted reps are terminal, without treating missing i
   expect(await flushUpdateQueue()).toBe(1);
   expect(loadLS(LS_UPDATE_QUEUE_KEY)).toEqual([]);
   expect(queries.filter(q => q.patch)).toEqual([]);
+});
+
+test('a session edit survives zero matched rows and partial uploads, including inserts queued later', async () => {
+  const other = { ...rep, session_id: 'other', id: 'other' };
+  const late = { ...rep, rep_num: 2, id: 'late' };
+  enqueueReps([rep, other]);
+  enqueueRepUpdate({ kind: 'session', sessionKey: rep.session_id, updates: { grip: 'Crusher' } });
+  enqueueReps([late]);
+  expect(loadLS(LS_QUEUE_KEY).map(r => r.grip)).toEqual(['Crusher', 'Micro', 'Crusher']);
+  execute = () => ({ data: [{ id: rep.id }], error: null });
+  expect(await flushUpdateQueue()).toBe(0);
+  expect(loadLS(LS_UPDATE_QUEUE_KEY)).toHaveLength(1);
+  saveLS(LS_QUEUE_KEY, [other]);
+  execute = () => ({ data: [], error: null });
+  expect(await flushUpdateQueue()).toBe(0);
+  expect(loadLS(LS_UPDATE_QUEUE_KEY)).toHaveLength(1);
+  execute = () => ({ data: [{ id: rep.id }, { id: late.id }], error: null });
+  expect(await flushUpdateQueue()).toBe(1);
+  expect(loadLS(LS_UPDATE_QUEUE_KEY)).toEqual([]);
+});
+
+test('a session edit waits for each targeted insert even before a failed upload is queued', async () => {
+  const ids = [rep.id, 'in-flight'];
+  enqueueRepUpdate({ kind: 'session', sessionKey: rep.session_id, ids, updates: { grip: 'Crusher' } });
+  execute = () => ({ data: [{ id: rep.id }], error: null });
+  expect(await flushUpdateQueue()).toBe(0);
+  expect(loadLS(LS_UPDATE_QUEUE_KEY)).toHaveLength(1);
+  execute = () => ({ data: ids.map(id => ({ id })), error: null });
+  expect(await flushUpdateQueue()).toBe(1);
+  expect(loadLS(LS_UPDATE_QUEUE_KEY)).toEqual([]);
+});
+
+test('a second flush requested while a hand correction uploads drains both inserts', async () => {
+  const next = { ...rep, id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', rep_num: 2 };
+  enqueueReps([rep]);
+  const pushed = [];
+  execute = q => {
+    if (q.rows) {
+      pushed.push(q.rows[0].id);
+      if (pushed.length === 1) {
+        enqueueReps([next]);
+        flushQueue();
+      }
+    }
+    return { data: [], error: null };
+  };
+  expect(await flushQueue()).toBe(2);
+  expect(pushed).toEqual([rep.id, next.id]);
+  expect(loadLS(LS_QUEUE_KEY)).toEqual([]);
 });

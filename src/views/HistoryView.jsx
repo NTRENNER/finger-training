@@ -1,4 +1,4 @@
-import { manualHistoryLoad, isManualHistoryEntry, editedRepLoad } from "../model/historyEntry.js";
+import { manualHistoryLoad, recordedPlanKg, editedRepLoad, historySessionStart, validHistoryRep } from "../model/historyEntry.js";
 import { displayedRepTime, editedRepTime } from "../model/pullMeasurement.js";
 import { isPeakMeasurement, isValidPeakMeasurement } from '../model/peakTest.js';
 import { isPeakTestRep } from '../model/peakForce.js';
@@ -31,7 +31,7 @@ import { Card, Btn, Disclosure, PageFrame } from "../ui/components.jsx";
 import {
   fmt1, fmtW, fmtTime, toDisp, fromDisp, fmtClock, bwOnDate, fmtDay } from "../ui/format.js";
 import { ymdLocal } from "../util.js";
-import { effectiveLoad, isShortfall, prescription, prescribedLoad } from "../model/prescription.js";
+import { effectiveLoad, isShortfall } from "../model/prescription.js";
 import { TARGET_OPTIONS } from "../model/zones.js";
 import {
   loadLS, saveLS,
@@ -97,11 +97,8 @@ function handOfReps(reps, fallback) {
 
 export function HistoryView({
   history,
-  // Optional opts passed through to the prescription engine when we
-  // reconstruct "what would the engine recommend for this protocol?"
-  // for the rep-curve chart's target/used load caption. Without these,
-  // prescription() falls through to its degenerate anchored-linear
-  // fallback which can extrapolate wildly off short heavy reps.
+  // Future-dated rows remain editable but cannot supply evidence.
+  trainingHistory = history,
   freshMap = null,
   threeExpPriors = null,
   onDownload, unit = "lbs", bodyWeight = null,
@@ -150,6 +147,8 @@ export function HistoryView({
   const [editKey,     setEditKey]     = useState(null);
   // Null follows the current session. Only a picker tap stages a bulk edit.
   const [editHand,    setEditHand]    = useState(null);
+  const [correctedDate, setCorrectedDate] = useState("");
+  const [correctedTime, setCorrectedTime] = useState("");
   const [editGrip,    setEditGrip]    = useState(null);
   const [editTarget,  setEditTarget]  = useState(null); // target_duration seconds
   const [noteKey,     setNoteKey]     = useState(null); // session currently showing note editor
@@ -172,6 +171,7 @@ export function HistoryView({
   // Manual session entry
   const [addingSession,    setAddingSession]    = useState(false);
   const [newSessDate,      setNewSessDate]      = useState(() => ymdLocal());
+  const [newSessTime, setNewSessTime] = useState("");
   const [newSessGrip,      setNewSessGrip]      = useState("");
   const [newSessTarget,    setNewSessTarget]    = useState(TARGET_OPTIONS[0].seconds);
   const [newSessReps,      setNewSessReps]      = useState([]);  // [{ load, time, hand }]
@@ -221,9 +221,10 @@ export function HistoryView({
     // NaN, and an unguarded save used to write NaN straight into the
     // rep record, poisoning every downstream computation. Time is
     // required (it's the rep's identity); load is optional — when
-    // blank or non-positive we simply leave the existing load intact.
+    // blank leave the existing load intact. Reject invalid replacements.
     if (!Number.isFinite(newTime) || newTime <= 0) return;
     const { rep, initial } = editingRep;
+    if (editRepLoad && editRepLoad !== initial.load && !validHistoryRep(loadKg, newTime)) return;
     const updates = {};
     if (editRepTime !== initial.time) {
       Object.assign(updates, editedRepTime(rep, newTime));
@@ -238,7 +239,7 @@ export function HistoryView({
     // left untouched — the program's suggestion at write time is a
     // historical fact, not something to retconned via the editor.
     if (editRepLoad !== initial.load && Number.isFinite(loadKg) && loadKg > 0) {
-      Object.assign(updates, editedRepLoad(rep, loadKg));
+      Object.assign(updates, editedRepLoad({ ...rep, ...updates }, loadKg));
     }
     if ((editRepHand === "L" || editRepHand === "R") && editRepHand !== rep.hand) {
       updates.hand = editRepHand;
@@ -285,12 +286,13 @@ export function HistoryView({
   const saveRepAdd = (sess, slot) => {
     const loadKg = fromDisp(parseFloat(editRepLoad), unit);
     const time   = parseFloat(editRepTime);
-    if (!loadKg || !time) return;
+    if (!validHistoryRep(loadKg, time) || !historySessionStart(sess.date)) return;
     const existingReps = sess.allReps;
     // Remember this choice so the next add to this session defaults to it.
     lastAddHandRef.current = { sessKey: addingRep, hand: slot.hand };
     const newRep = {
       ...slot,
+      session_started_at: existingReps.find(r => r.session_started_at)?.session_started_at,
       grip:            sess.grip,
       target_duration: sess.target_duration,
       actual_time_s:   time,
@@ -310,8 +312,13 @@ export function HistoryView({
     closeRepEdit();
   };
 
+  const canAddRep = validHistoryRep(fromDisp(Number(newRepLoad), unit), Number(newRepTime));
+  const sessionDateValid = !!historySessionStart(newSessDate, newSessTime);
+  const canSaveSession = sessionDateValid && !!newSessGrip.trim() && newSessReps.length > 0;
   const saveNewSession = () => {
-    if (!newSessGrip || newSessReps.length === 0) return;
+    const start = historySessionStart(newSessDate, newSessTime);
+    if (!canSaveSession || !start || newSessReps.some(r =>
+      !validHistoryRep(fromDisp(Number(r.load), unit), Number(r.time)))) return;
     const genId = () => { try { return crypto.randomUUID(); } catch { return `mr_${Date.now()}_${Math.random().toString(36).slice(2,9)}_${Math.random().toString(36).slice(2,5)}`; } };
     const sessionId = genId();
     const repsByHand = {};
@@ -325,7 +332,8 @@ export function HistoryView({
       return {
         id:              genId(),   // unique id so addReps dedup doesn't drop reps 2+
         date:            newSessDate,
-        grip:            newSessGrip,
+        ...start,
+        grip:            newSessGrip.trim(),
         hand,
         target_duration: newSessTarget,
         actual_time_s:   parseFloat(r.time),
@@ -406,11 +414,11 @@ export function HistoryView({
   // The map is a history explorer, not a target-duration filter result:
   // target pills continue to scope the session list, while grip and hand
   // scope both the list and the force-duration map.
-  const hasForceDurationData = useMemo(() => history.some(r =>
+  const hasForceDurationData = useMemo(() => trainingHistory.some(r =>
     (!grip || r.grip === grip) &&
     (!hand || r.hand === hand || r.hand === "B") &&
     effectiveLoad(r) > 0 && Number(r.actual_time_s) > 0
-  ), [history, grip, hand]);
+  ), [trainingHistory, grip, hand]);
 
   // Group by (session_id, date) so a session_id that spans multiple dates
   // renders as separate cards per date. Backfilled sessions and Both-mode
@@ -480,7 +488,7 @@ export function HistoryView({
         const rep1 = handReps[0];
         const restS = rep1.rest_s ?? 20;
         const bundle = buildRepCurveBundle({
-          history,
+          history: trainingHistory,
           grip: sess.grip, hand: handKey,
           numReps: handReps.length,
           firstRepTime: rep1.actual_time_s,
@@ -492,14 +500,14 @@ export function HistoryView({
         // physModel feeds the recovery chart, which only renders for
         // 2+ reps — skip the fit entirely below that.
         const physModel = handReps.length >= 2
-          ? buildPhysModel(history, handKey, sess.grip)
+          ? buildPhysModel(trainingHistory, handKey, sess.grip)
           : null;
         entries.push({ handKey, handReps, rep1, restS, bundle, physModel });
       }
       map.set(cardKey, entries);
     }
     return map;
-  }, [grouped, history, showAllSessions, openCharts]);
+  }, [grouped, trainingHistory, showAllSessions, openCharts]);
 
   return (
     <PageFrame style={{ padding: "20px 16px" }}>
@@ -509,7 +517,7 @@ export function HistoryView({
           options={HISTORY_DOMAIN_OPTIONS} />
         {["fingers", "workout", "climbing"].includes(domain) && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
-            {domain === "fingers" && <Btn style={{ flex: 1, minHeight: 44 }} onClick={() => { setAddingSession(s => !s); setNewSessDate(ymdLocal()); setNewSessGrip(""); setNewSessTarget(TARGET_OPTIONS[0].seconds); setNewSessReps([]); setNewRepLoad(""); setNewRepTime(""); }} color={addingSession ? C.red : C.green}>＋ Session</Btn>}
+            {domain === "fingers" && <Btn style={{ flex: 1, minHeight: 44 }} onClick={() => { setAddingSession(s => !s); setNewSessDate(ymdLocal()); setNewSessTime(""); setNewSessGrip(""); setNewSessTarget(TARGET_OPTIONS[0].seconds); setNewSessReps([]); setNewRepLoad(""); setNewRepTime(""); }} color={addingSession ? C.red : C.green}>＋ Session</Btn>}
             <Btn style={{ flex: 1, minHeight: 44, background: C.bg, border: `1px solid ${C.border}`, color: C.text }} onClick={() => {
               if (domain === "workout") onDownloadWorkoutCSV(loadLS(LS_WORKOUT_LOG_KEY) || []);
               else if (domain === "climbing") onDownloadClimbingCSV();
@@ -522,7 +530,7 @@ export function HistoryView({
       {/* Domain-specific achievements share one stable slot above the
           all-activity calendar, so switching domains doesn't move the
           collection to a different level of the page. */}
-      {domain === "fingers" && <BadgeCollection history={history} />}
+      {domain === "fingers" && <BadgeCollection history={trainingHistory} />}
       {domain === "climbing" && <ClimbingPrBadgeCollection climbs={climbingActivities} />}
 
       {/* ── Add Session form ── */}
@@ -532,9 +540,17 @@ export function HistoryView({
           {/* Date */}
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
             <span style={{ fontSize: 12, color: C.muted, width: 40 }}>Date</span>
-            <input type="date" value={newSessDate} onChange={e => setNewSessDate(e.target.value)}
+            <input type="date" aria-label="Session date" max={ymdLocal()} value={newSessDate} onChange={e => setNewSessDate(e.target.value)}
               style={{ flex: 1, minWidth: 0, background: C.border, border: "none", borderRadius: 6, padding: "4px 8px", color: C.text, fontSize: 13 }} />
           </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, fontSize: 12, color: C.muted }}>
+            Start time (optional, local)
+            <input type="time" aria-label="Start time" value={newSessTime} onChange={e => setNewSessTime(e.target.value)}
+              style={{ minWidth: 0, background: C.border, border: "none", borderRadius: 6, padding: "4px 8px", color: C.text }} />
+          </label>
+          {!sessionDateValid ? <p role="alert">Choose a valid date and time up to now.</p>
+            : !newSessTime && history.some(r => r.date === newSessDate && r.grip === newSessGrip.trim()) &&
+              <p style={{ fontSize: 12, color: C.muted }}>Another session on this grip is logged that day. Enter the start time if known. If the order is unclear, affected holds count as work only.</p>}
           {/* Grip */}
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
             <span style={{ fontSize: 12, color: C.muted, width: 40 }}>Grip</span>
@@ -594,8 +610,8 @@ export function HistoryView({
             <input type="number" value={newRepTime} onChange={e => setNewRepTime(e.target.value)}
               placeholder="Time (s)"
               style={{ flex: 1, minWidth: 0, background: C.border, border: "none", borderRadius: 6, padding: "5px 8px", color: C.text, fontSize: 13 }} />
-            <button onClick={() => {
-              if (!newRepLoad || !newRepTime) return;
+            <button disabled={!canAddRep} onClick={() => {
+              if (!canAddRep) return;
               // Alternate L/R default: first rep L, then flip from last rep's hand
               const lastHand = newSessReps.length ? newSessReps[newSessReps.length - 1].hand : null;
               const nextHand = lastHand === "L" ? "R" : "L";
@@ -606,11 +622,12 @@ export function HistoryView({
               fontWeight: 700, fontSize: 13, padding: "5px 12px", cursor: "pointer",
             }}>＋ Rep</button>
           </div>
+          {newRepLoad && newRepTime && !canAddRep && <p role="alert">Enter a positive time and a load above zero and below {fmtW(200, unit)} {unit}.</p>}
           {/* Save / Cancel */}
           <div style={{ display: "flex", gap: 8 }}>
-            <button onClick={saveNewSession} disabled={!newSessGrip || newSessReps.length === 0} style={{
-              background: (!newSessGrip || newSessReps.length === 0) ? C.border : C.green,
-              border: "none", borderRadius: 6, color: (!newSessGrip || newSessReps.length === 0) ? C.muted : "#000",
+            <button onClick={saveNewSession} disabled={!canSaveSession} style={{
+              background: (!canSaveSession) ? C.border : C.green,
+              border: "none", borderRadius: 6, color: (!canSaveSession) ? C.muted : "#000",
               fontSize: 13, fontWeight: 700, padding: "6px 16px", cursor: "pointer",
             }}>Save session</button>
             <button onClick={() => { setAddingSession(false); setNewSessReps([]); }} style={{
@@ -759,7 +776,7 @@ export function HistoryView({
       {hasForceDurationData && (
         <Disclosure title="Explore force-duration history">
           <ForceDurationHistoryCard
-            history={history}
+            history={trainingHistory}
             grip={grip}
             hand={hand}
             unit={unit}
@@ -797,6 +814,14 @@ export function HistoryView({
         // so it stays in use for those callbacks below.
         const cardKey = `${sessKey}|${sess.date}`;
         const isEditing    = editKey    === cardKey;
+        // Avoid spreading a timing correction across legacy cards which
+        // share an id or have no session id. Existing recorded times stand.
+        const canCorrect = isEditing && sess.reps[0]?.session_id &&
+          !history.some(r => r.session_id === sessKey && r.date !== sess.date);
+        const future = sess.date > ymdLocal();
+        const needsTime = canCorrect && !sess.allReps.some(r => r.session_started_at);
+        const correction = canCorrect && (future || (needsTime && correctedTime))
+          ? historySessionStart(correctedDate, correctedTime) : {};
         const add = addingRep === cardKey ? addSlotFor(sess) : null;
         const multipleSets = sess.reps.some(r => Number(r.set_num ?? 1) > 1);
         return (
@@ -818,6 +843,7 @@ export function HistoryView({
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 12, color: C.muted }}>
+                  {sess.date > ymdLocal() && "Future entry · excluded from training · "}
                   {fmtDay(sess.date)}{sess.reps[0]?.session_started_at ? " · " + fmtClock(sess.reps[0].session_started_at) : ""}
                   {(() => {
                     const e = bwOnDate(bwLog, sess.date);
@@ -848,6 +874,8 @@ export function HistoryView({
                     >📝</button>
                     <button onClick={() => {
                       setEditKey(cardKey);
+                      setCorrectedDate(sess.date);
+                      setCorrectedTime("");
                       setEditHand(null);
                       setEditGrip(null);
                       setEditTarget(null);
@@ -896,6 +924,15 @@ export function HistoryView({
             {/* Edit UI */}
             {isEditing && (
               <div style={{ marginBottom: 10, padding: 10, background: C.bg, borderRadius: 8 }}>
+                {canCorrect && future && <label style={{ display: "block", marginBottom: 8 }}>
+                  Correct session date{" "}
+                  <input type="date" max={ymdLocal()} value={correctedDate} onChange={e => setCorrectedDate(e.target.value)} />
+                </label>}
+                {needsTime && <label style={{ display: "block", marginBottom: 8 }}>
+                  Actual start time{" "}
+                  <input type="time" value={correctedTime} onChange={e => setCorrectedTime(e.target.value)} />
+                </label>}
+                {!correction && <p role="alert">Choose a valid date and time up to now.</p>}
                 {/* Row 1: hand + grip */}
                 {/* "B" is INTENTIONALLY not in the picker — it's a session-
                     level derived classification (computed from the union of
@@ -954,10 +991,14 @@ export function HistoryView({
                 </div>}
                 {/* Row 3: save / cancel */}
                 <div style={{ display: "flex", gap: 8 }}>
-                  <button onClick={() => {
+                  <button disabled={!correction} onClick={() => {
                     // Per-rep saves can change the session while this form
                     // stays open. Never replay its original defaults on Done.
-                    const updates = {};
+                    const updates = { ...correction };
+                    if (canCorrect && future) {
+                      updates.date = correctedDate;
+                      if (needsTime && !correctedTime) updates.session_started_at = null;
+                    }
                     if (editGrip != null && editGrip !== sess.grip) updates.grip = editGrip;
                     if (editTarget != null && editTarget !== sess.target_duration && !sess.allReps.some(isMixedDomainRep)) updates.target_duration = editTarget;
                     if ((editHand === "L" || editHand === "R") && sess.sessionHand !== "B" && editHand !== sess.sessionHand) updates.hand = editHand;
@@ -1009,9 +1050,6 @@ export function HistoryView({
                 </button>
               );
               if (handEntries === null) return chartsToggle;
-              // History strictly before this session — what the engine
-              // knew when this session was prescribed.
-              const priorHistory = history.filter(r => r.date < sess.date);
               const handCount = handEntries.length;
               return (
                 <div style={{ marginBottom: 10 }}>
@@ -1020,26 +1058,6 @@ export function HistoryView({
                     Set 1 comparison. All sets are listed in the workout details below.
                   </p>}
                   {handEntries.map(({ handKey, handReps, rep1, restS, bundle, physModel }) => {
-                    // Backfilled weights have no workout target. For a live
-                    // session, the stored prescribed_load_kg on rep 1 is the
-                    // prescription the user saw at session time. Read
-                    // it directly instead of recomputing — recompute
-                    // drifts as the engine state evolves (priors,
-                    // freshMap, anchor logic), so the modal Target can
-                    // end up dramatically lower than what was actually
-                    // displayed live. Fall back to live recompute only
-                    // for pre-schema-split sessions where the stored
-                    // value is absent.
-                    const unplanned = isManualHistoryEntry(rep1);
-                    const storedTargetKg = unplanned ? null : prescribedLoad(rep1);
-                    let targetKg = storedTargetKg > 0 ? storedTargetKg : null;
-                    if (!unplanned && targetKg == null) {
-                      const recomputed = prescription(priorHistory, handKey, sess.grip,
-                        sess.target_duration,
-                        { freshMap, threeExpPriors, referenceDate: sess.date });
-                      targetKg = recomputed?.value ?? null;
-                    }
-                    const target = { value: targetKg };
                     return (
                       <div key={handKey} style={{ marginBottom: handCount > 1 ? 12 : 0 }}>
                         {handCount > 1 && (
@@ -1057,7 +1075,7 @@ export function HistoryView({
                           prevSession={bundle.prevSession}
                           asymptoticHold={bundle.asymptoticHold}
                           targetS={bundle.targetS}
-                          targetWeightKg={target?.value ?? null}
+                          targetWeightKg={recordedPlanKg(rep1)}
                           usedWeightKg={effectiveLoad(rep1) || null}
                           unit={unit}
                           height={180}
@@ -1283,6 +1301,10 @@ export function HistoryView({
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button
+                    disabled={(!add && (!editRepLoad || editRepLoad === editingRep?.initial.load)
+                      ? !Number.isFinite(Number(editRepTime)) || Number(editRepTime) <= 0
+                      : !validHistoryRep(fromDisp(Number(editRepLoad), unit), Number(editRepTime)))
+                      || !!(add && !historySessionStart(sess.date))}
                     onClick={() => add ? saveRepAdd(sess, add.slot) : saveRepEdit()}
                     style={{
                       background: C.green, border: "none", borderRadius: 6, color: "#000",

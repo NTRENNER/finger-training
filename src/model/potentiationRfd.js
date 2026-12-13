@@ -5,7 +5,7 @@ export const POTENTIATION_PROTOCOL_VERSION = 1;
 export const POTENTIATION_PRETRIGGER_MS = 350;
 export const POTENTIATION_TREND_MIN_SESSIONS = 6;
 
-const finite = value => Number.isFinite(Number(value));
+const finite = value => value != null && Number.isFinite(Number(value));
 
 function median(values) {
   const sorted = values.filter(finite).map(Number).sort((a, b) => a - b);
@@ -193,32 +193,40 @@ export function buildPotentiationSpeedTrend(history = [], { grips = null, hand =
     if (allowed && !allowed.has(rep.grip)) continue;
     if (hand !== "pooled" && rep.hand !== hand) continue;
     const value = Number(rep.force_recording?.potentiation_rfd?.rfd_200_kg_s);
-    if (!(value > 0) || rep.force_recording?.potentiation_rfd?.valid !== true) continue;
-    const key = `${rep.date}|${rep.grip}|${rep.session_id || "session"}`;
-    if (!grouped.has(key)) grouped.set(key, { date: rep.date, grip: rep.grip, values: [] });
-    grouped.get(key).values.push(value);
+    if (!Number.isFinite(value) || value <= 0 || rep.force_recording?.potentiation_rfd?.valid !== true) continue;
+    const key = `${rep.date}|${rep.grip}|${rep.session_id || rep.session_started_at || "session"}`;
+    if (!grouped.has(key)) grouped.set(key, { key, date: rep.date, grip: rep.grip, startedAt: Infinity, values: [] });
+    const group = grouped.get(key);
+    const startedAt = Date.parse(rep.session_started_at);
+    if (Number.isFinite(startedAt)) group.startedAt = Math.min(group.startedAt, startedAt);
+    group.values.push(value);
   }
 
   const sessions = [...grouped.values()]
     .map(item => ({ ...item, value: median(item.values) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startedAt - b.startedAt || a.key.localeCompare(b.key));
   const availableGrips = [...new Set(sessions.map(item => item.grip))].sort();
   if (!sessions.length) return null;
 
-  const byDate = new Map();
+  // Another warm-up on the same day is a separate observation. Keep
+  // different grips alongside one another until a grip repeats.
+  const rows = [];
   for (const session of sessions) {
-    const row = byDate.get(session.date) || { date: session.date };
+    let row = rows.at(-1);
+    if (!row || row.date !== session.date || Object.hasOwn(row, session.grip)) {
+      row = { date: session.date };
+      rows.push(row);
+    }
     row[session.grip] = session.value;
-    byDate.set(session.date, row);
+    session.row = row;
   }
-  const rows = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
   for (const grip of availableGrips) {
     const gripSessions = sessions.filter(session => session.grip === grip);
     if (gripSessions.length < POTENTIATION_TREND_MIN_SESSIONS) continue;
     for (let index = 0; index < gripSessions.length; index += 1) {
       const window = gripSessions.slice(Math.max(0, index - 2), index + 1);
-      const row = byDate.get(gripSessions[index].date);
+      const row = gripSessions[index].row;
       row[`${grip}_trend`] = median(window.map(item => item.value));
     }
   }

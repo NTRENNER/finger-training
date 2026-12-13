@@ -1,9 +1,10 @@
 // Engineering tolerances, not a physiological diagnosis. Device timestamps
 // drive every window so batched Bluetooth notifications behave identically.
 export const TARGET_FAILURE_POLICY = Object.freeze({
-  // v12 (2026-11-06): a loss confirms only when force spent at least
-  // sustained_fraction of the window below the boundary (see detect).
-  version: 12, below_target_fraction: 0.93, confirmation_ms: 4000, sustained_fraction: 0.75,
+  // v13 (2026-12-13): preserve a null detector start on save. A crossing
+  // starts averaging but cannot replace sustained acquisition. All timing
+  // and force thresholds, including v12's sustained fraction, are unchanged.
+  version: 13, below_target_fraction: 0.93, confirmation_ms: 4000, sustained_fraction: 0.75,
   smoothing_ms: 300, recovery_ms: 750, acquisition_ms: 300,
   maximum_recovered_unload_ms: 300,
   // Release = force dropped below release_fraction of target (so 10% means

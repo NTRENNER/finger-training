@@ -28,6 +28,25 @@ const history = [
 const BW = 75;
 
 describe("generateWarmupProtocol — two-handed + ladder rebuild", () => {
+  test("legacy equal average and peak cannot raise ramps or potentiation, versioned measurements can", () => {
+    const date = new Date().toISOString().slice(0, 10);
+    const rows = ["L", "R"].flatMap(hand => [
+      { ...rep("Crusher", hand, 45, 25, 35), date },
+      { ...rep("Micro", hand, 70, 12, 16), date },
+    ]);
+    const suspect = { ...rep("Micro", "L", 70, 32, 32), date };
+    const targets = history => {
+      const protocol = generateWarmupProtocol({ history, bodyWeightKg: BW });
+      return { peak: protocol.mvcSource.microKg,
+        ramp: protocol.steps.filter(s => s.id.startsWith("ladder-")).at(-1).targetLoadKg,
+        potentiation: protocol.steps.find(s => s.id === "potentiation-micro").targetLoadKg };
+    };
+    expect(targets(rows)).toMatchObject({ peak: 16, potentiation: 9.6 });
+    expect(targets([...rows, suspect])).toEqual(targets(rows));
+    expect(targets([...rows, { ...suspect, force_recording: { version: 5 } }]))
+      .toMatchObject({ peak: 32, potentiation: 19.2 });
+  });
+
   test("fails cleanly without bodyweight or Crusher data", () => {
     expect(generateWarmupProtocol({ history, bodyWeightKg: 0 }).ok).toBe(false);
     expect(generateWarmupProtocol({ history: [], bodyWeightKg: BW }).ok).toBe(false);

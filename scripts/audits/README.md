@@ -37,3 +37,16 @@ were shown on a device.
 The second command runs the read-only pilot report, documented in
 [the protocol](../../docs/emphasis-block-protocol.md). Use a cutoff covered
 by the export. It does not fetch records or update the athlete's account.
+
+To verify the benchmark, supply the same athlete's archived v1 JSON report
+or its `yardstick` object. Keep the original and corrected reports separate.
+The report stops on a mismatch. Without the archive, the report labels its
+recomputed benchmark unverified.
+
+```sh
+npm run --silent pilot:analysis -- scripts/data/a1.json --as-of 2026-11-29 --yardstick scripts/data/a1-v1.json --json
+```
+
+The cutoff includes the whole local date. Open blocks retain counts and
+observation dates. Complete weeks alone enter weekly comparisons. Check
+the recorded version counts and overrides before comparing blocks.

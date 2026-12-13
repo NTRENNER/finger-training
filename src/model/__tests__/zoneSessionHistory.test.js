@@ -163,3 +163,21 @@ test("measured-only history excludes nominal and interrupted opening holds", () 
   expect(sessions).toHaveLength(1);
   expect(sessions[0]).toMatchObject({ sessionId: "measured", openingLoadKg: 20, openingActualS: 31 });
 });
+
+test('different opening hands suppress all deltas even if both hands did training', () => {
+  const sessions = buildZoneSessionHistory([
+    rep('a', '2026-07-01', 70, 70, 10), rep('a', '2026-07-01', 70, 70, 14, { hand: 'R' }),
+    rep('b', '2026-07-02', 70, 70, 10), rep('b', '2026-07-02', 70, 70, 14, { hand: 'R', failure_valid: false }),
+    rep('b', '2026-07-02', 70, 20, 14, { hand: 'R', rep_num: 2 }),
+  ], { grip: 'Crusher', zoneKey: 'power_strength', measuredOnly: true });
+  expect(sessions[0]).toMatchObject({ hands: ['L', 'R'], openingHands: ['L'], openingLoadKg: 10,
+    loadDeltaKg: null, actualDeltaS: null, ratioDelta: null });
+});
+
+test('measured history rejects force glitches and seeded rows even with a valid plan', () => {
+  const sessions = buildZoneSessionHistory([
+    rep('glitch', '2026-07-01', 70, 70, 284, { prescribed_load_kg: 12 }),
+    rep('seed', '2026-07-02', 70, 70, 14, { peak_force_kg: 14 }),
+  ], { grip: 'Crusher', zoneKey: 'power_strength', measuredOnly: true });
+  expect(sessions).toEqual([]);
+});

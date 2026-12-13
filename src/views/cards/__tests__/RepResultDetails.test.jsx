@@ -25,3 +25,18 @@ test("an invalid training hold still reads as interrupted", () => {
   render(<RepResultDetails rep={{ failure_valid: false, end_reason: "equipment_interruption", actual_time_s: 38.8 }} />);
   expect(screen.getByText("Interrupted")).toBeInTheDocument();
 });
+
+test("a brief target crossing explains the missing continuous hold and retains the activity", () => {
+  const rep = { failure_valid: false, end_reason: "target_not_reached", force_recording: {
+    ramp_duration_s: 0.5, sustained_acquisition_s: null, failure_policy: { version: 13, acquisition_ms: 300 },
+  } };
+  render(<RepResultDetails rep={rep} />);
+  expect(screen.getByText("Target reached briefly · Less than 0.3 s in range at a time · Activity only")).toBeInTheDocument();
+  expect(screen.queryByText("Target not reached")).not.toBeInTheDocument();
+});
+
+test("an attempt with no target crossing has a separate activity label", () => {
+  render(<RepResultDetails rep={{ failure_valid: false, end_reason: "target_not_reached",
+    force_recording: { sustained_acquisition_s: null, failure_policy: { version: 13, acquisition_ms: 300 } } }} />);
+  expect(screen.getByText("Target not reached · Activity only")).toBeInTheDocument();
+});

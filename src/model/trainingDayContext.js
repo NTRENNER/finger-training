@@ -1,3 +1,5 @@
+import { sane } from './load.js';
+
 // Evidence about session order, not a physiological fatigue estimate. Never use
 // upload/created_at timestamps: an offline sync can make those misleading.
 const key = r => `${r.date}|${r.session_id}`;
@@ -23,7 +25,8 @@ export function trainingDayContext(history, { sameGripOnly = false } = {}) {
     if (Number.isFinite(repStart) && repStart>0) s.starts.push(repStart);
     // Interrupted and later Chaos holds are still work. Brief peak measurements
     // alone are not evidence of a preceding training workout.
-    if (r.actual_time_s>0 && (r.avg_force_kg>0 || r.manual_load_kg>0)
+    const accepted = sameGripOnly && r.load_provenance === 'prescription_only' && sane(r.prescribed_load_kg) != null;
+    if (r.actual_time_s>0 && (r.avg_force_kg>0 || r.manual_load_kg>0 || accepted)
       && r.force_recording?.session_protocol?.id !== 'peak_test') {
       s.work.push(Number.isFinite(repStart) && repStart>0 ? repStart : start);
       s.grips.add(r.grip);

@@ -17,3 +17,12 @@ test('evidence collection is labeled without claiming a weakness',()=>{
  for(const rec of [{coldStart:true},{boundaryProbe:true},{coverageSnap:true}]) expect(trainingPurpose(rec).label).toBe('More data needed');
  expect(trainingPurpose({}).label).toBe('Build capacity');
 });
+
+test.each(['advance', 'step_load', 'recalibrate_up', 'repeat'])('a bounded %s load does not promise an increase or unchanged weight', decision => {
+  const ladder = { decision, previousLoadByHand: { L: 23 }, basis: {
+    overshootHands: ['L'], boundedByHand: { L: { from: 23, to: 19 } },
+  } };
+  const purpose = trainingPurpose({}, ladder, { L: 19 });
+  expect(purpose.text).toMatch(/limit/i);
+  expect(purpose.text).not.toMatch(/increase|same|repeat this load/i);
+});

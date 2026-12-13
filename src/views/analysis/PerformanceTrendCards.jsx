@@ -72,9 +72,14 @@ export function PerformanceTrendCards({
   })).filter(series => series.observations.length > 0), [selectedGrips, visibleObservations]);
   const selectedObservation = visibleObservations.find(item => String(item.id) === selectedObservationId);
 
+  const hasPlan = visibleObservations.some(item => item.expectationBasis === 'workout_plan');
+  const hasCurve = visibleObservations.some(item => item.expectationBasis !== 'workout_plan');
+  const reference = !hasPlan ? 'Prediction' : hasCurve ? 'Plan or Curve' : 'Workout Plan';
+  const zeroLine = !hasPlan ? 'Prediction' : hasCurve ? 'Plan or curve' : 'Workout plan';
+
   if (!rows.length) return <section className="performance-trends" aria-label="Performance trends">
     <Card style={cardStyle}>
-      <CardTitle>Recent Performance vs Prediction</CardTitle>
+      <CardTitle>Recent Performance vs {reference}</CardTitle>
       <p className="trend-intro" role={loading ? 'status' : undefined}>{loading
         ? 'Calculating performance predictions…'
         : 'Comparisons appear once a pre-workout prediction is available.'}</p>
@@ -83,7 +88,7 @@ export function PerformanceTrendCards({
 
   return <section className="performance-trends" aria-label="Performance trends">
     <Card style={cardStyle}>
-      <CardTitle>Recent Performance vs Prediction</CardTitle>
+      <CardTitle>Recent Performance vs {reference}</CardTitle>
       <DateRangeSlider dates={dates} start={start} end={end} onChange={(a, b) => {
         setWindow([dates[a], dates[b]]);
         setSelectedObservationId(null);
@@ -109,14 +114,14 @@ export function PerformanceTrendCards({
         </label>
       </div>
       <p className="trend-small" aria-live="polite">Showing {visibleObservations.length} of {inRangeObservations.length} comparable opening reps in this date range.</p>
-      {visibleObservations.length ? <div className="trend-chart trend-point-chart" role="img" aria-label="Individual opening reps compared with expected force, shown as unconnected points">
+      {visibleObservations.length ? <div className="trend-chart trend-point-chart" role="img" aria-label={`Individual opening reps compared with ${hasPlan ? zeroLine.toLowerCase() : "expected force"}, shown as unconnected points`}>
         <ResponsiveContainer width="100%" height={CHART.height}>
           <ComposedChart data={visible} margin={CHART.margin}>
             <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
             <XAxis type="number" dataKey="timestamp" domain={dateDomain} ticks={dateTicks} interval="preserveStartEnd" scale="time" tickFormatter={fmtDate} tick={CHART.tick} minTickGap={32} />
             <YAxis yAxisId="trend" type="number" dataKey="deviation" unit="%" width={52} tickFormatter={value => Number(value.toFixed(1))} tick={CHART.tick} domain={shortDomain} />
             <YAxis yAxisId="climb" domain={[0, 40]} orientation="right" width={0} hide />
-            <ReferenceLine yAxisId="trend" y={0} stroke={C.muted} strokeDasharray="5 5" label={{ value: "Prediction (0%)", fill: C.muted, position: "insideRight" }} />
+            <ReferenceLine yAxisId="trend" y={0} stroke={C.muted} strokeDasharray="5 5" label={{ value: `${zeroLine} (0%)`, fill: C.muted, position: "insideRight" }} />
             <Bar yAxisId="climb" dataKey="climbLoad" name="Logged climbing load" fill={C.orange} opacity={.4} barSize={6} isAnimationActive={false} />
             {observationSeries.map(({ grip, observations: gripObservations }) => <Scatter key={grip} yAxisId="trend" dataKey="deviation" name={grip}
               data={gripObservations} fill={GRIP_COLORS[grip] || C.blue}

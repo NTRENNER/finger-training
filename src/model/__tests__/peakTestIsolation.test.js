@@ -23,7 +23,6 @@ const surfaces = {
   'baseline': h=>buildGripBaselines(h,buildThreeExpPriors(h)),
   'unbounded curve': h=>prescription(h,'L','Crusher',70,{referenceDate:day})?.potential,
   'capacity floor': h=>demonstratedCapacityKg(h,'L','Crusher',70,day),
-  'earned ladder': h=>computeDensityLadder(h,'Crusher','power'),
   'domain exposure': h=>getLastZoneTrainedDates(h),
   'session pace': h=>getRollingSessionPace(h,new Date(2026,8,24,12)),
   'hard training days': h=>fingerSessionsThisWeek(h,day),
@@ -35,6 +34,16 @@ beforeEach(()=>jest.useFakeTimers().setSystemTime(new Date(2026,8,24,12)));
 afterEach(()=>jest.useRealTimers());
 test.each(Object.entries(surfaces))('peak-only observations do not change %s',(_,read)=>{
   expect(read([...history,peak])).toEqual(read(history));
+});
+test('a peak-only observation updates the safety ceiling without changing the earned ladder', () => {
+  const before = computeDensityLadder(history, 'Crusher', 'power');
+  const after = computeDensityLadder([...history, peak], 'Crusher', 'power');
+  expect(before.basis.limitsByHand.L.peakCapKg).toBeNull();
+  expect(after).toEqual({
+    ...before, basis: { ...before.basis,
+      limitsByHand: { L: { ...before.basis.limitsByHand.L, peakCapKg: 57 } },
+    },
+  });
 });
 test('warmup fits typed-in loads as real anchors without admitting interrupted, optional or mixed-domain holds',()=>{
   const manual=history.filter(r=>r.rep_num===1).map(r=>({...r,avg_force_kg:null,peak_force_kg:null,

@@ -248,3 +248,16 @@ test('hold details respect display units and do not call unknown sessions rested
   view.rerender(<PerformanceObservationDetails observation={null} />);
   expect(screen.queryByRole('region', { name: 'Selected opening rep' })).not.toBeInTheDocument();
 });
+
+test('the title and zero line follow the comparison used by the visible points', () => {
+  const analysis = makeAnalysis();
+  analysis.observations.forEach(point => { point.expectationBasis = 'workout_plan'; });
+  analysis.observations[0].expectationBasis = 'calibrated_curve';
+  buildPerformanceObservations.mockReturnValue(analysis);
+  render(<PerformanceTrendCards history={history} grips={grips} />);
+  expect(screen.getByRole('heading', { name: 'Recent Performance vs Plan or Curve' })).toBeInTheDocument();
+  expect(screen.getByText('Plan or curve (0%)')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('slider', { name: 'Start date' }), { target: { value: 1 } });
+  expect(screen.getByRole('heading', { name: 'Recent Performance vs Workout Plan' })).toBeInTheDocument();
+  expect(screen.getByText('Workout plan (0%)')).toBeInTheDocument();
+});

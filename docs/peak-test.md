@@ -19,10 +19,9 @@ every new warmup. Either or both can be selected for grips with warmup data.
 Selected tests follow the two two-handed strength ramps in either climbing mode.
 The grip already attached is tested first; a swap prompt precedes the other test.
 Each grip receives its own three rounds and saved test session. The tests share
-the day's starting-hand order. BORK
-and the pull-up finisher have been removed. With Peak Test off, the warmup
-finishes after the second ramp. Normal warmup holds
-remain timed and unsaved. Users see the same hand cue as training. The shared
+the day's starting-hand order. With Peak Test off, the warm-up goes directly
+from the second ramp to Potentiation Pulls. Normal warm-up holds remain
+timed and unsaved. Users see the same hand cue as training. The shared
 Peak Test flow saves each attempt, shows each hand's best valid result, and
 lets the user continue with no forced rest after the last round.
 
@@ -76,12 +75,30 @@ weekly training volume/coverage, or session-pace projections. History retains th
 measurements. Older sustained peak-test protocols retain their own history label
 and are not reinterpreted as version-2 brief pulls.
 
-Warmup ramp percentages retain their existing **regular-training peak** reference
-(or the curve fallback). Dedicated peak tests do not automatically increase this
-reference. This preserves the existing calibration rather than inventing new
-percentages. If measured capacity is unavailable, fresh explicit manual-load
-anchors may supply a labeled warmup estimate; interrupted, mixed-protocol and
-optional-set rows cannot supply that fallback.
+## Timed warm-up and load selection · December 13, 2026
+
+Strength ramps and Potentiation Pulls use the recent regular-training peak
+for each grip, with a curve estimate when the peak is unavailable. Dedicated
+Peak Tests remain separate. The shared evidence check excludes unversioned
+legacy entries with identical positive average and peak force. Those
+backfilled entries could double a target in the regression example. A valid
+16 kg Micro reference stays at 16 kg when a 32 kg legacy duplicate is added.
+The top two-hand ramp stays at 26.8 kg and the one-hand pull at 9.6 kg.
+Versioned sensor recordings with equal values remain eligible. Valid entered
+and accepted loads can still support the curve. Historical rows are untouched.
+
+For a timed hold prescribed below 4 kg, start and release thresholds now scale
+to the load. The generator sets a 1 kg minimum. A 2.7 kg target starts at
+2.16 kg and uses a 0.5 kg low-force release threshold. At 4 kg and above
+the usual 4 kg start and 3 kg release thresholds remain. A sustained distinct
+unload can also confirm release. Timed holds still tolerate dips below the
+target and never enable training failure detection.
+
+If the sensor start command fails, **Retry rep** starts a fresh stream for
+the same step. An interruption during an active hold keeps the existing
+release guard available. The simulated Bluetooth tests cover a rejected
+start followed by a successful retry with one listener, and a complete
+2.7 kg hold. Physical-device verification is still pending.
 
 Both the standalone test and warmup retain progress during tab navigation.
 Sensor acquisition pauses while hidden; rest deadlines keep running. Leaving
@@ -147,12 +164,21 @@ remain explicit. Historical records and two-second PRs are never rewritten.
 
 ## Grouped rapid-force warm-up pulls
 
-Potentiation Pulls now finish both reps on the day's first hand, then both on
-the other hand. Same-hand reps retain a 10-second rest; switching
-hands has no extra timed rest and shows an explicit hand cue. Release detection,
+Potentiation Pulls finish both reps on the day's first hand, then both on
+the other hand. The generated warm-up gives three seconds between same-hand
+pulls. Switching hands has no extra timed rest and shows an explicit hand cue. Release detection,
 retry behavior and recording exclusions are unchanged. An equipment interruption
 does not consume a rep or change hands. Saved rapid-force rows carry
 `hand_sequence: grouped` and the within-hand position, so the changed ordering
 is visible in measurement provenance. Existing records are not rewritten. These
 submaximal rapid-force pulls remain distinct from the optional maximal Peak
 Test, which keeps its own alternating-hand/60-second protocol.
+
+The speed chart plots the median 200 ms rate of force development per grip
+and warm-up. Separate same-day sessions retain separate points, ordered by
+their recorded starts when available. The trend appears after six sessions
+for a grip and uses up to the last three session medians at each point.
+An eligible rapid pull can reach 80% of its target without ever reaching
+100%. In that case `time_to_target_ms` is null. A trace missing the 500 ms
+endpoint cannot supply a valid rapid-force measurement. These measurements
+remain excluded from the failure curve.

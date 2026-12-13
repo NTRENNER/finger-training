@@ -17,9 +17,9 @@ export function rememberDeletedRepSlots(keys) {
 
 // Appending a later effort never restores a deleted opener. Slot identity
 // spans the whole session, including cards on either side of midnight.
-export function nextRepInSet(history, slot, known = loadLS(LS_REP_DELETED_SLOTS_KEY), pending = pendingRepSlotDeletions()) {
+export function nextRepInSet(history, slot, known = loadLS(LS_REP_DELETED_SLOTS_KEY), pending = pendingRepSlotDeletions(), startAt = 1) {
   const session = slot.session_id || slot.date;
-  let n = 1;
+  let n = Math.max(1, Number(startAt) || 1);
   for (const r of history) {
     if ((r.session_id || r.date) === session && Number(r.set_num || 1) === slot.set_num && r.hand === slot.hand) {
       n = Math.max(n, (Number(r.rep_num) || 1) + 1);
@@ -41,14 +41,18 @@ export function enqueueRepSlotDeletions(reps) {
     const slot = { session_id: r.session_id, set_num: r.set_num, rep_num: r.rep_num, hand: r.hand };
     slots.set(repSlotKey(slot), slot);
   }
-  saveLS(LS_REP_SLOT_DELETE_QUEUE_KEY, [...slots.values()]);
+  return saveLS(LS_REP_SLOT_DELETE_QUEUE_KEY, [...slots.values()]);
 }
 
 let flushing = null;
 export function flushRepSlotDeletions() {
-  if (flushing) return flushing;
+  const owner = getStorageUserId();
+  // The in-flight batch was captured before a second move reserved its
+  // slot. Check for later work once that batch has been acknowledged.
+  if (flushing) return flushing.then(() => {
+    if (getStorageUserId() === owner) return flushRepSlotDeletions();
+  });
   flushing = (async () => {
-    const owner = getStorageUserId();
     const batch = pendingRepSlotDeletions();
     if (!batch.length) return;
     // The queue is per account. If the account changed during the upload,

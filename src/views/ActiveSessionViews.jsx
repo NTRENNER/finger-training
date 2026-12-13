@@ -34,12 +34,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { C } from "../ui/theme.js";
 import { Card, Btn, Label, PageFrame } from "../ui/components.jsx";
 import { fmtW, fmtTime, fmtDay, fromDisp, toDisp } from "../ui/format.js";
-import { AWARD_THRESHOLDS } from "../model/sessionAwards.js";
+import { AWARD_THRESHOLDS, openingCurveComparison } from "../model/sessionAwards.js";
+import { isOpenerRep, isSeedArtifactRep, sane } from "../model/load.js";
 import { BigTimer, ForceGauge } from "./cards/LiveForceCard.jsx";
 import { useCountdownBeeps } from "../hooks/useCountdownBeeps.js";
 import { playBeep } from "../lib/beep.js";
 
-import { suggestWeight, prescribedLoad } from "../model/prescription.js";
+import { suggestWeight } from "../model/prescription.js";
+import { recordedPlanKg } from "../model/historyEntry.js";
 import { levelTitle } from "../model/levels.js";
 import { downloadCSV } from "../lib/csv.js";
 import { buildRepCurveBundle, buildPhysModel, isComparableHold, previousRepTime } from "../model/repCurveData.js";
@@ -156,7 +158,7 @@ function RestHoldTimeChart({ context, unit = 'lbs', title = 'Hold times' }) {
 const pctOver = ratio => `${Math.round((ratio - 1) * 100)}%`;
 const AWARD_COPY = [
   { type: "curve", emoji: "📈", title: "Beat your curve",
-    line: a => `${pctOver(a.ratio)} more force than your curve expected` },
+    line: a => `${((a.ratio - 1) * 100).toFixed(1)}% above your pre-session curve at this duration` },
   { type: "recommendation", emoji: "🎯", title: "Beat the recommendation",
     line: a => `held ${pctOver(a.timeRatio)} longer at the recommended weight` },
   { type: "last_time", emoji: "⬆️", title: "Beat last time",
@@ -164,7 +166,7 @@ const AWARD_COPY = [
       ? `${pctOver(a.forceRatio)} more force, at least as long as ${fmtDay(a.previousDate)}`
       : `held ${pctOver(a.timeRatio)} longer than ${fmtDay(a.previousDate)}` },
   { type: "recovery", emoji: "🔋", title: "Strong recovery",
-    line: () => "second rep lasted longer than expected" },
+    line: () => "second rep lasted longer than the recovery model predicted" },
 ];
 
 // Level display — numeric only, no old badge names. Used by
@@ -651,7 +653,7 @@ export function ActiveSessionView({ session, onRepDone, onAbort, tindeq, autoSta
             {countdown === 0 ? "GO" : countdown}
           </div>
           <div style={{ fontSize: 14, color: C.muted, marginTop: 8 }}>
-            {fmtW(sug?.suggested ?? 0, unit)} {unit}
+            {targetKg > 0 ? `${fmtW(targetKg, unit)} ${unit}` : "—"}
           </div>
         </Card>
       )}
@@ -1037,6 +1039,43 @@ export function BetweenSetRestView({ startedAtMs, restSeconds = 300, hand = 'L',
 // all R hangs, with the existing HandSwitchView prompt covering the
 // single switch.)
 
+function summaryLoad(rep) {
+  const measured = isSeedArtifactRep(rep) ? null : sane(rep.avg_force_kg);
+  if (measured != null) return { kg: measured, source: "Measured avg", measured: true };
+  const entered = sane(rep.manual_load_kg);
+  if (entered != null) return { kg: entered, source: "Entered" };
+  const accepted = rep.load_provenance === "prescription_only" && recordedPlanKg(rep);
+  if (accepted) return { kg: accepted, source: "Accepted" };
+  return { kg: null, source: null };
+}
+
+function loadDifference(actual, reference, unit, label) {
+  const difference = actual - reference;
+  if (Math.abs(toDisp(difference, unit)) < 0.05) return `at ${label}`;
+  return `${fmtW(Math.abs(difference), unit)} ${unit} ${difference > 0 ? "above" : "below"} ${label}`;
+}
+
+function OpeningResult({ rep, unit }) {
+  const { kg } = summaryLoad(rep);
+  const plan = recordedPlanKg(rep);
+  const curve = openingCurveComparison(rep);
+  if (!kg || (!plan && !curve) || !(rep.actual_time_s > 0)) return null;
+  const seconds = Math.round(rep.actual_time_s * 10) / 10;
+  const parts = [`${fmtW(kg, unit)} ${unit} for ${seconds} s`];
+  if (plan) parts.push(loadDifference(kg, plan, unit, "plan"));
+  if (rep.target_duration > 0 && Math.abs(seconds - rep.target_duration) >= 0.05) {
+    const gap = Math.round((seconds - rep.target_duration) * 10) / 10;
+    parts.push(`${Math.abs(gap)} s ${gap < 0 ? "short of" : "beyond"} target`);
+  }
+  if (curve) {
+    const interval = Math.abs(curve.duration - seconds) < 0.05 ? "" : ` at ${Math.round(curve.duration * 10) / 10} s`;
+    parts.push(loadDifference(curve.actual, curve.expected, unit, "the curve") + interval);
+  }
+  return <p style={{ margin: "6px 0 12px", fontSize: 14, lineHeight: 1.45 }}>
+    <strong>{rep.hand === "R" ? "Right opener" : rep.hand === "L" ? "Left opener" : "Opener"} · </strong>{parts.join(" · ")}
+  </p>;
+}
+
 export function SessionSummaryView({
   reps, config, leveledUp, newLevel, awards = [], currentSet = 1, onAddSet, onDone,
   history = [], unit = "lbs", refWeights = null,
@@ -1055,22 +1094,14 @@ export function SessionSummaryView({
   }, [reps]);
 
   const totalReps  = reps.length;
-  const avgTime    = totalReps > 0 ? reps.reduce((a, r) => a + r.actual_time_s, 0) / totalReps : 0;
-  // "Top weight" here means the heaviest prescribed load across the
-  // set — what the program told the athlete to lift. Tindeq avg force
-  // varies rep-to-rep with effort, so reading prescribed_load_kg (with
-  // legacy fallback) keeps this row reading "today's session was @ 33kg"
-  // rather than swinging with effort fluctuations.
-  const maxWeight  = Math.max(...reps.map(r => prescribedLoad(r)), 0);
-  const hasForce   = reps.some(r => r.avg_force_kg > 0 && r.avg_force_kg < 500);
-  // Peak across the whole session — only meaningful when we have
-  // any peak readings at all. The Tindeq stream populates it for
-  // both manual and auto-rep sessions; older reps logged before
-  // peak capture was wired will be null and excluded from the max.
-  const sessionPeak = reps.reduce((m, r) =>
-    (r.peak_force_kg > 0 && r.peak_force_kg < 500 && r.peak_force_kg > m) ? r.peak_force_kg : m,
-    0);
-  const hasPeak    = sessionPeak > 0;
+  const pullClock = reps.some(r => Number.isFinite(r.force_recording?.pull_duration_s));
+  const avgTime = totalReps > 0
+    ? reps.reduce((sum, r) => sum + displayedRepTime(r.actual_time_s, r.force_recording), 0) / totalReps : 0;
+  const loads = reps.map(summaryLoad);
+  const topLoad = loads.reduce((best, load) => load.kg > (best?.kg ?? 0) ? load : best, null);
+  const measured = loads.filter(load => load.measured);
+  const sessionPeak = Math.max(0, ...reps.map(r => sane(r.peak_force_kg) ?? 0));
+  const hasPeak = sessionPeak > 0;
   const volume = config.volumePlan?.id === 'volume_beta' && !config.mixedDomainPlan && !config.peakTest;
   const setComplete = volume ? isVolumeSetComplete(reps, config, currentSet)
     : isSetComplete({ sessionReps: reps, config, setNum: currentSet });
@@ -1089,7 +1120,7 @@ export function SessionSummaryView({
               {levelTitle(newLevel)}
             </div>
             <div style={{ fontSize: 13, color: C.muted, marginTop: 6 }}>
-              5% load improvement
+              Each level is a 5% load step from your first session for this grip, hand and zone.
             </div>
           </div>
         </Card>
@@ -1118,6 +1149,9 @@ export function SessionSummaryView({
       {!volume && config.plannedSets > 1 && <p style={{ color: C.muted }}>{config.plannedSets} sets per hand selected. Continue when ready, or finish today.</p>}
       {config.mixedDomainPlan && <p>Chaos Machine (Beta). Only eligible opening reps from set one can update the curve; later reps and sets are recorded as fatigued work. Your regular rep progression is unchanged.</p>}
 
+      {!config.mixedDomainPlan && !config.peakTest && reps.filter(isOpenerRep).map(rep =>
+        <OpeningResult key={rep.id || rep.hand} rep={rep} unit={unit} />)}
+
       {/* The same hold-time chart the rest screens show, one per hand
           trained in the set just finished. */}
       {!config.mixedDomainPlan && summaryHands.map(hand => (
@@ -1133,18 +1167,19 @@ export function SessionSummaryView({
             <div style={{ fontSize: 28, fontWeight: 700 }}>{totalReps}</div>
           </div>
           <div>
-            <Label>Avg Time</Label>
+            <Label>{pullClock ? "Avg pull time" : "Avg Time"}</Label>
             <div style={{ fontSize: 28, fontWeight: 700 }}>{fmtTime(avgTime)}</div>
           </div>
-          <div>
-            <Label>Top Weight</Label>
-            <div style={{ fontSize: 28, fontWeight: 700 }}>{fmtW(maxWeight, unit)} {unit}</div>
+          <div role="group" aria-label="Top load">
+            <Label>Top load</Label>
+            <div style={{ fontSize: 24, fontWeight: 700 }}>{topLoad ? `${fmtW(topLoad.kg, unit)} ${unit}` : "—"}</div>
+            {topLoad && <div style={{ fontSize: 12, color: C.muted }}>{topLoad.source}</div>}
           </div>
-          {hasForce && (
+          {measured.length > 0 && (
             <div>
               <Label>Avg Force (Tindeq)</Label>
               <div style={{ fontSize: 22, fontWeight: 700, color: C.green }}>
-                {fmtW(reps.reduce((a, r) => a + (r.avg_force_kg || 0), 0) / reps.filter(r => r.avg_force_kg > 0).length, unit)} {unit}
+                {fmtW(measured.reduce((sum, load) => sum + load.kg, 0) / measured.length, unit)} {unit}
               </div>
             </div>
           )}
@@ -1166,35 +1201,35 @@ export function SessionSummaryView({
             <thead>
               <tr style={{ color: C.muted }}>
                 <th style={{ textAlign: "left", paddingBottom: 6 }}>Rep</th>
-                <th style={{ textAlign: "right", paddingBottom: 6 }}>Weight</th>
-                <th style={{ textAlign: "right", paddingBottom: 6 }}>Time</th>
-                {hasForce && <th style={{ textAlign: "right", paddingBottom: 6 }}>Avg F</th>}
+                <th style={{ textAlign: "right", paddingBottom: 6 }}>Load</th>
+                <th style={{ textAlign: "right", paddingBottom: 6 }}>{pullClock ? "Pull time" : "Time"}</th>
                 {hasPeak  && <th style={{ textAlign: "right", paddingBottom: 6 }}>Peak F</th>}
               </tr>
             </thead>
             <tbody>
-              {sReps.map(r => (
-                <tr key={r.id || `${r.hand}-${r.rep_num}`} style={{ borderTop: `1px solid ${C.border}` }}>
+              {sReps.map(r => {
+                const load = summaryLoad(r);
+                const plan = recordedPlanKg(r);
+                return <tr key={r.id || `${r.hand}-${r.rep_num}`} style={{ borderTop: `1px solid ${C.border}` }}>
                   <td style={{ padding: "6px 0" }}>{r.hand} {r.rep_num}
                     {isMixedDomainRep(r) && <div>{MIXED_DOMAIN_LABELS[mixedDomainMetadata(r).zone]}</div>}
                     <RepResultDetails rep={r} />
                   </td>
-                  <td style={{ textAlign: "right" }}>{fmtW(prescribedLoad(r), unit)} {unit}</td>
+                  <td style={{ textAlign: "right" }}>
+                    {load.kg ? `${fmtW(load.kg, unit)} ${unit}` : "—"}
+                    {load.source && <div style={{ fontSize: 11, color: C.muted }}>{load.source}</div>}
+                    {plan > 0 && <div style={{ fontSize: 11, color: C.muted }}>Plan {fmtW(plan, unit)} {unit}</div>}
+                  </td>
                   <td style={{ textAlign: "right", color: isMixedDomainRep(r) ? C.text : displayedRepTime(r.actual_time_s, r.force_recording) >= r.target_duration ? C.green : C.text }}>
                     {fmtTime(displayedRepTime(r.actual_time_s, r.force_recording))}
                   </td>
-                  {hasForce && (
-                    <td style={{ textAlign: "right", color: C.green }}>
-                      {r.avg_force_kg > 0 ? `${fmtW(r.avg_force_kg, unit)} ${unit}` : "—"}
-                    </td>
-                  )}
                   {hasPeak && (
                     <td style={{ textAlign: "right", color: C.orange }}>
-                      {r.peak_force_kg > 0 ? `${fmtW(r.peak_force_kg, unit)} ${unit}` : "—"}
+                      {sane(r.peak_force_kg) ? `${fmtW(r.peak_force_kg, unit)} ${unit}` : "—"}
                     </td>
                   )}
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
         </Card>

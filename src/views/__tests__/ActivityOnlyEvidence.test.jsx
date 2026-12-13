@@ -97,3 +97,13 @@ describe('the warm-up curve', () => {
     expect(crusher(sets).some(step => step.grip === 'Crusher' && step.targetLoadKg > 0)).toBe(true);
   });
 });
+
+test('correcting a missing load never restores the freshness disputed by a redo', () => {
+  const row = holdWithoutLoad();
+  const retry = includeRedoAttempts({ forceRecording: row.force_recording }, [{ actualTime: 17 }], true);
+  const before = { ...row, force_recording: retry.forceRecording };
+  const after = { ...before, ...editedRepLoad(before, 12) };
+  expect(after.force_recording.load_missing).toBeUndefined();
+  expect(after.force_recording.capacity_eligible).toBe(false);
+  expect(curveFitReps([after])).toHaveLength(0);
+});

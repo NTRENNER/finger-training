@@ -1,5 +1,6 @@
 import React from 'react';
 import { C } from '../../ui/theme.js';
+import { evidenceLabel } from '../../model/forceRecording.js';
 import { isPeakMeasurement, isValidPeakMeasurement } from '../../model/peakTest.js';
 
 // Keep measurement provenance available without crowding the rep's result.
@@ -16,7 +17,7 @@ export function RepResultDetails({ rep, children }) {
     {rep.force_recording?.redo_attempts?.length > 0 && <div style={{ color: C.muted }}>
       Redone · {rep.force_recording.redo_attempts.length} earlier attempt(s) retained as activity
     </div>}
-    {interrupted && <div style={{ color: C.muted }}>{rep.end_reason === 'target_not_reached' ? 'Target not reached' : 'Interrupted'}</div>}
+    {interrupted && <div style={{ color: C.muted }}>{rep.end_reason === 'target_not_reached' ? evidenceLabel(rep) : 'Interrupted'}</div>}
     {!interrupted && releaseUncertain && <div style={{ color: C.muted }}>Release not detected</div>}
     {detailRows.length > 0 && <div style={{ color: C.muted, fontSize: 12, lineHeight: 1.5, marginTop: 4 }}>
       {detailRows}

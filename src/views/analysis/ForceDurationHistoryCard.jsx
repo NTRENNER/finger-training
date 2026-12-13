@@ -1,26 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { C } from "../../ui/theme.js";
-import { toDisp } from "../../ui/format.js";
-import { STRENGTH_MAX } from "../../model/zones.js";
-import { buildThreeExpPriors, predForceThreeExp } from "../../model/threeExp.js";
-import { fitAmpsForPts } from "../../model/baselines.js";
-import { isCapacityEvidenceRep, comparableCapacityHistory } from "../../model/forceRecording.js";
-import { buildForceDurationGripScope } from "../../model/analysisScope.js";
-import { effectiveLoad, freshFitReps } from "../../model/load.js";
-import {
-  buildFreshLoadMap,
-  freshLoadFor,
-  prescription,
-  prescribedLoad,
-  repKey,
-} from "../../model/prescription.js";
+import { buildForceDurationSeries } from "../../model/forceDurationHistory.js";
+import { recordedPlanKg } from "../../model/historyEntry.js";
+import { effectiveLoad } from "../../model/load.js";
 import { buildRepCurveBundle } from "../../model/repCurveData.js";
-import { GRIP_COLORS } from "../../ui/grip-colors.js";
 import { useEscapeDismiss } from "../../hooks/useEscapeDismiss.js";
 import { RepCurveChart } from "../cards/RepCurveChart.jsx";
 import { ForceDurationCard } from "./ForceDurationCard.jsx";
-
-const CURVE_MIN_DURATION_S = 5;
 
 export function ForceDurationHistoryCard({
   history = [],
@@ -30,68 +16,18 @@ export function ForceDurationHistoryCard({
   freshMap = null,
   threeExpPriors = null,
 }) {
-  const [basis, setBasis] = useState("fresh");
+  const [basis, setBasis] = useState("current");
   const [selectedPoint, setSelectedPoint] = useState(null);
   useEscapeDismiss(Boolean(selectedPoint), () => setSelectedPoint(null));
-  const handView = hand || "pooled";
-  const priors = useMemo(
-    () => threeExpPriors || buildThreeExpPriors(history),
-    [threeExpPriors, history]
-  );
-  const fitMap = useMemo(
-    () => freshMap || buildFreshLoadMap(history),
-    [freshMap, history]
-  );
-  const scopedHistory = useMemo(() => history.filter(rep =>
-    (!grip || rep?.grip === grip)
-    && (handView === "pooled" || rep?.hand === handView)
-  ), [history, grip, handView]);
-  const reps = useMemo(() => scopedHistory.filter(rep =>
-    effectiveLoad(rep) > 0 && Number(rep.actual_time_s) > 0
-  ), [scopedHistory]);
-  const failures = useMemo(() => comparableCapacityHistory(reps).filter(rep =>
-    isCapacityEvidenceRep(rep) && fitMap.get(repKey(rep))?.capacityEligible !== false
-  ), [reps, fitMap]);
-  const maxDur = Math.max(...reps.map(rep => Number(rep.actual_time_s)), STRENGTH_MAX + 60);
-  const basisMap = basis === "fresh" ? fitMap : null;
-  const amps = useMemo(() => {
-    if (failures.length < 2) return null;
-    return fitAmpsForPts(failures.map(rep => ({
-      T: Number(rep.actual_time_s),
-      F: basisMap ? freshLoadFor(rep, basisMap) : effectiveLoad(rep),
-    })), grip, priors);
-  }, [failures, basisMap, grip, priors]);
-  const curve = useMemo(() => {
-    if (!amps) return [];
-    const end = Math.max(maxDur, CURVE_MIN_DURATION_S + 10);
-    return Array.from({ length: 80 }, (_, index) => {
-      const x = CURVE_MIN_DURATION_S + ((end - CURVE_MIN_DURATION_S) / 79) * index;
-      return { x, y: toDisp(Math.max(predForceThreeExp(amps, x), 0), unit) };
-    });
-  }, [amps, maxDur, unit]);
-  const ref180 = useMemo(
-    () => amps ? predForceThreeExp(amps, 180) : null,
-    [amps]
-  );
-  const dots = useMemo(() => freshFitReps(reps, { preserveAllBases: true }).map(rep => ({
-    x: Number(rep.actual_time_s),
-    y: toDisp(effectiveLoad(rep), unit),
-    date: rep.date,
-    grip: rep.grip,
-    hand: rep.hand,
-    session_id: rep.session_id,
-    target_duration: rep.target_duration,
-    rest_s: rep.rest_s,
-  })), [reps, unit]);
-  const splitData = useMemo(() => buildForceDurationGripScope(scopedHistory, {
-    grip,
-    hand: handView,
-  }), [scopedHistory, grip, handView]);
-  const maxForce = Math.max(...reps.map(rep => toDisp(effectiveLoad(rep), unit)), 40);
+  const series = useMemo(() => buildForceDurationSeries(history, {
+    grip, hand, freshMap, threeExpPriors, basis,
+  }), [history, grip, hand, freshMap, threeExpPriors, basis]);
   const selectedSession = useMemo(() => {
-    if (!selectedPoint?.session_id) return null;
+    if (!selectedPoint || (!selectedPoint.session_id && !selectedPoint.date)) return null;
     const sessionReps = history.filter(rep =>
-      rep.session_id === selectedPoint.session_id
+      (selectedPoint.session_id ? rep.session_id === selectedPoint.session_id
+        : !rep.session_id && (rep.session_started_at || null) === (selectedPoint.session_started_at || null))
+      && (!selectedPoint.grip || rep.grip === selectedPoint.grip)
       && (!selectedPoint.date || rep.date === selectedPoint.date)
     );
     if (sessionReps.length === 0) return null;
@@ -103,7 +39,6 @@ export function ForceDurationHistoryCard({
     const sessionGrip = sorted[0].grip;
     const targetDuration = sorted[0].target_duration;
     const restS = sorted[0].rest_s ?? 20;
-    const priorHistory = history.filter(rep => rep.date < date);
     const hands = [...new Set(sorted.map(rep => rep.hand).filter(value => value === "L" || value === "R"))];
     return {
       meta: {
@@ -119,18 +54,10 @@ export function ForceDurationHistoryCard({
         );
         const firstRep = handReps[0];
         if (!firstRep) return null;
-        const storedTarget = prescribedLoad(firstRep);
-        const target = storedTarget > 0
-          ? storedTarget
-          : prescription(priorHistory, handKey, sessionGrip, targetDuration, {
-              freshMap,
-              threeExpPriors: priors,
-              referenceDate: date,
-            })?.value ?? null;
         return {
           handKey,
           firstRep,
-          target,
+          target: recordedPlanKg(firstRep),
           bundle: buildRepCurveBundle({
             history,
             grip: sessionGrip,
@@ -145,9 +72,9 @@ export function ForceDurationHistoryCard({
         };
       }).filter(Boolean),
     };
-  }, [selectedPoint, history, freshMap, priors]);
+  }, [selectedPoint, history]);
 
-  if (reps.length === 0) return null;
+  if (!series.length) return <p style={{ color: C.muted }}>No eligible opening holds for this selection. All recorded work remains in History.</p>;
 
   return <>
     {selectedSession?.perHand.length > 0 && (
@@ -201,25 +128,11 @@ export function ForceDurationHistoryCard({
       </div>
     )}
     <ForceDurationCard
-      title="Force-Duration Map"
       unit={unit}
-      useRel={false}
-      normalizeOn={false}
-      handView={handView}
-      fdBasis={basis}
-      onFdBasisChange={setBasis}
-      fdSplitData={splitData}
-      threeExpCurveDataRel={curve}
-      threeExpRef180={ref180}
-      curveColor={grip ? (GRIP_COLORS[grip] || C.purple) : C.purple}
-      dotsRel={dots}
-      maxDur={maxDur}
-      maxForceRel={maxForce}
-      handAsymmetry={[]}
-      history={scopedHistory}
-      threeExpPriors={priors}
-      freshMap={basisMap}
-      handleDotClick={point => setSelectedPoint({ session_id: point?.session_id, date: point?.date })}
+      series={series}
+      basis={basis}
+      onBasisChange={setBasis}
+      handleDotClick={setSelectedPoint}
     />
   </>;
 }

@@ -4,6 +4,10 @@ The README covers architecture. Commands: `npm test` (Jest), `npm run lint`
 (zero warnings allowed), `npm run build`, `npm start` (dev server). Pushing to
 `main` deploys to production through Vercel.
 
+Read the [governing principles](docs/training-philosophy.md#governing-principles)
+before changing training feedback. Name the comparator for each claim and
+check the same effort across the affected screens and reports.
+
 Changes to how the app measures, models or recommends training follow
 `docs/model-roadmap.md`: one layer at a time, leak-free evidence gates,
 versioned and reversible, decision logging before further model changes.

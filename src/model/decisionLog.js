@@ -9,7 +9,9 @@ import { PROGRESSION_VERSION } from './densityLadder.js';
 import { prescription } from './prescription.js';
 
 // v2: every domain's best alternative, and the emphasis-pilot step.
-export const DECISION_LOG_VERSION = 2;
+// v3: identify each load adjustment by its own input, output and reason.
+// Older flags compared the final load to the raw estimate and are ambiguous.
+export const DECISION_LOG_VERSION = 3;
 
 const r1 = v => Number.isFinite(v) ? Math.round(v * 10) / 10 : null;
 const r3 = v => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null;
@@ -39,6 +41,7 @@ function curveSnapshot(history, grip, T, freshMap, threeExpPriors) {
         source_days: p.curveSnapshot.source_days } : {}),
       anchor: p.anchor ? { t_s: r1(p.anchor.T), kg: r1(p.anchor.F), date: p.anchor.date } : null,
       curve_load_kg: r1(p.value),
+      ...(p.boundStages?.length ? { bound_stages: p.boundStages } : {}),
       bounds: { peak_capped: !!p.peakCapped, endurance_ceiled: !!p.enduranceCeiled,
         capacity_floored: !!p.capacityFloored, extrapolation_floored: !!p.extrapFloored },
     };

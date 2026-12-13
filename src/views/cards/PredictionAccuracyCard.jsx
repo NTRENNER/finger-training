@@ -3,6 +3,7 @@ import { ChaosPredictionReview } from './ChaosPredictionReview.jsx';
 import { HistoricalPredictionReview } from './HistoricalPredictionReview.jsx';
 import { Card, Btn } from '../../ui/components.jsx';
 import { C } from '../../ui/theme.js';
+import { KG_TO_LBS } from '../../ui/format.js';
 import { REVIEW_DAYS, summarizePredictions } from '../../model/predictionTracking.js';
 
 const labels = { max_strength: 'Peak', power: 'Power', power_strength: 'Power / Strength',
@@ -79,11 +80,13 @@ function PrescriptionStages({ rows, unit, factor }) {
 }
 
 export function PredictionAccuracyCard({ history, unit = 'lbs' }) {
-  const report = useMemo(() => summarizePredictions(history), [history]);
-  const factor = unit === 'lbs' ? 2.2046226218 : 1;
+  const report = useMemo(() => summarizePredictions(history, { currentFreshOnly: true }), [history]);
+  const factor = unit === 'lbs' ? KG_TO_LBS : 1;
+  const archive = report.historicalOpeners;
   const excluded = Object.values(report.exclusions).reduce((sum, n) => sum + n, 0);
   const exportReport = () => {
     const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...report,
+      all_session_scores: summarizePredictions(history),
       saved_forecasts: history.filter(r => r.force_recording?.prediction_check) }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a'); link.href = url;
@@ -97,8 +100,8 @@ export function PredictionAccuracyCard({ history, unit = 'lbs' }) {
       later-rep recovery, and Chaos target times separately. Check each grip and duration, large misses,
       training order, and new independent days. A checkpoint invites review; it never switches a model automatically.</p>
     <ChaosPredictionReview history={history} />
-    <strong>New saved forecasts</strong>
-    <p style={{ color: C.muted }}>Models are compared using the same history through the previous day. Same-day workouts still inform your live recommendations. Earlier research versions remain in exports but are not included in this comparison.</p>
+    <strong>Fresh opening forecasts · curve v{report.openingScope.curveVersion}</strong>
+    <p style={{ color: C.muted }}>Only the first session for each grip and hand counts toward this checkpoint. Forecasts use history through the previous day. Recordings with uncertain order or curve version stay in the archive.</p>
     <div style={{ fontSize: 20, fontWeight: 700, color: report.days >= REVIEW_DAYS ? C.green : C.text }}>
       {report.days < REVIEW_DAYS ? `${report.days} of ${REVIEW_DAYS} training days` : 'Ready for a model review'}
     </div>
@@ -108,12 +111,19 @@ export function PredictionAccuracyCard({ history, unit = 'lbs' }) {
         : `${report.days} days with comparable opening reps. Review checkpoint ${report.checkpoints} reached; the next is in ${report.daysToNextCheckpoint} more training days.`}
     </p>
     <div style={{ color: C.muted, fontSize: 13 }}>All grips and both hands · Each day counts once · Recommendations stay unchanged</div>
+    <p style={{ fontSize: 13, color: C.muted }}>A ten-day review is descriptive. Model changes require separate prospective confirmation.</p>
+    {archive.observations > 0 && <details style={{ marginTop: 12 }}>
+      <summary>Historical totals · all comparable sessions</summary>
+      <p>{archive.days} training days · {archive.observations} opening forecasts</p>
+      <p>Includes current, older and unverified curves in this experiment, including repeat sessions. Forecast counts by version follow.</p>
+      {Object.entries(archive.versions).map(([version, n]) => <div key={version}>{version} · {n}</div>)}
+    </details>}
     <details style={{ marginTop: 14 }}>
       <summary style={{ cursor: 'pointer', padding: '8px 0' }}>See the comparison</summary>
       <p style={{ color: C.muted, lineHeight: 1.5 }}>The current curve already uses eligible opening reps. Its former opening-only competitor is retired because it became the same model.
         The distinct established-ability + recent-performance comparison below remains experimental. A review checks each grip and duration before any change is made.</p>
       <p style={{ color: C.muted, fontSize: 13 }}>These checks cover standard single-domain sessions. Chaos Machine (Beta) and peak tests use separate measurements.</p>
-      {!report.days && <p>No comparable opening reps saved yet. Recording starts with new standard sessions;
+      {!report.days && <p>No comparable fresh opening reps saved for this curve yet. Recording starts with new standard sessions;
         older workouts still train the models. Each curve needs at least five prior training days.</p>}
       <Score title="Force at the time you held" score={report.force} candidateLabel={null} unit={unit} factor={factor} />
       <p style={{ color: C.muted, fontSize: 13, lineHeight: 1.5 }}>This checks the saved curves at your eventual hold duration, including valid overshoots.
@@ -142,6 +152,7 @@ export function PredictionAccuracyCard({ history, unit = 'lbs' }) {
           within 5% of plan. These scores test the curves; the proposed loads and floor adjustments are saved separately
           in the download. Each grip and duration needs review before changing recommendations.</p>
       </details>
+      <p style={{ color: C.muted }}>Later reps use all comparable recovery checks in this experiment, across curve versions. They do not advance the opening checkpoint.</p>
       <Score title="Between-rep recovery · approximate" score={report.recovery} unit="s" candidateLabel="Population" />
       <p style={{ color: C.muted, fontSize: 13 }}>Current recovery versus the population estimate, checked using measured rest and similar force across reps.</p>
       <Score title="Later-rep estimates updated after the opener" score={report.plannedRecovery} unit="s" candidateLabel="Population" />

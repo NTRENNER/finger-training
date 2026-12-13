@@ -3,7 +3,7 @@ import { detectPlateaus } from '../../model/plateau.js';
 import { betaEligibility } from '../../model/betaEligibility.js';
 import { markUncertainDomainTimes, progressionLabel } from '../../model/domainTargetConsistency.js';
 import { startingHandForDay } from '../../model/handOrder.js';
-import { trainingPurpose } from "../../model/trainingPurpose.js";
+import { ladderLimitLabel, trainingPurpose } from "../../model/trainingPurpose.js";
 // ─────────────────────────────────────────────────────────────
 // SESSION PLAN CARD — single-box session picker for Setup
 // ─────────────────────────────────────────────────────────────
@@ -60,7 +60,7 @@ import {
   MAX_TEST_REST_S,
   MAX_TEST_TARGET_S,
 } from "../../model/peakForce.js";
-import { ymdLocal } from "../../util.js";
+import { useLocalDay } from "../../hooks/useLocalDay.js";
 import { decisiveWhy } from "../../model/coachNotes.js";
 import { capacityMultiplier } from "../../model/cookedScaling.js";
 import { suggestCookedFromClimbs } from "../../model/climbingFatigue.js";
@@ -71,7 +71,7 @@ import {
 } from "../../model/densityLadder.js";
 import { buildSessionDecision } from "../../model/decisionLog.js";
 import { EMPHASIS_BLOCK_NAME, pilotLabel, pilotRecommendation, pilotStep, pilotUsesLadder } from "../../model/emphasisPilot.js";
-import { today } from "../../util.js";
+import { PLAN_DEFAULTS } from "../../lib/sessionConfig.js";
 import { makeMixedDomainPlan, recommendedMixedDomainZone, MIXED_DOMAIN_REST_S } from '../../model/mixedDomain.js';
 import { mixedPlanReadiness } from '../../model/mixedLoadPrescription.js';
 import { volumeExperimentStatus, volumeSessionPlan } from '../../model/volumeExperiment.js';
@@ -81,6 +81,7 @@ import { MixedDomainPlan } from './MixedDomainPlan.jsx';
 import { VolumeBetaEnrollment } from './VolumeBetaPlan.jsx';
 import { DialogShell, ExperimentUnlockDialog } from './ExperimentUnlockDialog.jsx';
 
+const NO_ACTIVITIES = [];
 const DEFAULT_VOLUME_GRIPS = ['Micro', 'Crusher', 'Prime'];
 
 // Display labels for the climbing-focus pill in the header. Kept here
@@ -97,8 +98,7 @@ const FOCUS_LABEL = {
 // card and the workout identical in either unit.
 const workoutKg = v => (v == null ? null : Math.round(v * 10) / 10);
 
-// The hands with a usable shown load, or null when none has one. The runner
-// computes its own load only for a hand the card had nothing for.
+// A missing hand stays unassigned all the way through Start.
 function shownLoads(byHand) {
   if (!byHand) return null;
   const out = {};
@@ -109,8 +109,50 @@ function shownLoads(byHand) {
   return Object.keys(out).length ? out : null;
 }
 
-export function SessionPlanCard({
-  history, grip, freshMap, threeExpPriors, activities = [],
+export function SessionPlanCard(props) {
+  const { history, grip, freshMap, threeExpPriors, climbingFocus = "balanced", pilotEnrollment } = props;
+  const readinessDate = useLocalDay();
+  // ── Recommendation from the continuous engine ──────────────
+  // A rating changes the optional preview multiplier only. Keep it out of
+  // the fitted recommendation, ladder, and decision record.
+  // overload: false. The engine's +2.5% short-end nudge never reached a
+  // workout: Start recomputed the bare curve until Dec 2026, so the card
+  // showed up to 2.5% more than was run, and more than the same zone's tile.
+  // Start now runs the card's loads, so the card shows the curve load that
+  // has always been trained. Turning the nudge on would be a prescription
+  // change (docs/model-roadmap.md), not a display fix.
+  const engineRec = useMemo(
+    () => grip
+      ? coachingRecommendationContinuous(history, grip, {
+          freshMap, threeExpPriors, today: readinessDate,
+          climbingFocus,
+          overload: false,
+        })
+      : null,
+    [history, grip, freshMap, threeExpPriors, readinessDate, climbingFocus]
+  );
+  // Emphasis-block pilot (model/emphasisPilot.js): an enrolled athlete is
+  // shown each grip's next pilot step instead. The decision log still
+  // records the engine's own pick as the recommendation.
+  const pilot = useMemo(
+    () => grip ? pilotStep(pilotEnrollment, history, grip, readinessDate) : null,
+    [pilotEnrollment, history, grip, readinessDate]
+  );
+  const rec = useMemo(
+    () => pilotRecommendation(pilot, engineRec, { history, grip, freshMap, threeExpPriors }),
+    [pilot, engineRec, history, grip, freshMap, threeExpPriors]
+  );
+
+  // A post-render reset lets the previous grip's override and sets escape
+  // through the plan effect first. A history edit can also remove a plan
+  // or make the previous choice unavailable during a boundary probe.
+  const mode = rec ? rec.coldStartStage ?? "ordinary" : "empty";
+  return <CurrentPlan key={JSON.stringify([grip, props.hand, readinessDate, mode])}
+    {...props} readinessDate={readinessDate} rec={rec} engineRec={engineRec} />;
+}
+
+function CurrentPlan({
+  history, grip, freshMap, threeExpPriors, activities = NO_ACTIVITIES, readinessDate,
   GOAL_CONFIG, unit, hand = "Both",
   // Setup supplies the shared heading and device picker, including empty states.
   plannerHeader = null,
@@ -141,43 +183,9 @@ export function SessionPlanCard({
   onStartVolumeExperiment,
   volumeReady = true,
   availableGrips = DEFAULT_VOLUME_GRIPS,
-  // Emphasis-block pilot enrollment (user_settings.emphasis_pilot).
-  pilotEnrollment = null,
+  rec, engineRec,
 }) {
   const loadMultiplier = adjustLoadForFatigue ? capacityMultiplier(cooked) : 1;
-  // ── Recommendation from the continuous engine ──────────────
-  // coachingRecommendationContinuous ignores perceivedFatigue +
-  // personalGains opts ("intentionally not consumed" — see
-  // model/coaching.js). We still pass cooked through for future
-  // engine consumption but the recommendation today is fatigue-blind.
-  // overload: false. The engine's +2.5% short-end nudge never reached a
-  // workout: Start recomputed the bare curve until Dec 2026, so the card
-  // showed up to 2.5% more than was run, and more than the same zone's tile.
-  // Start now runs the card's loads, so the card shows the curve load that
-  // has always been trained. Turning the nudge on would be a prescription
-  // change (docs/model-roadmap.md), not a display fix.
-  const engineRec = useMemo(
-    () => grip
-      ? coachingRecommendationContinuous(history, grip, {
-          freshMap, threeExpPriors, activities,
-          perceivedFatigue: cooked || 0,
-          climbingFocus,
-          overload: false,
-        })
-      : null,
-    [history, grip, freshMap, threeExpPriors, activities, cooked, climbingFocus]
-  );
-  // Emphasis-block pilot (model/emphasisPilot.js): an enrolled athlete is
-  // shown each grip's next pilot step instead. The decision log still
-  // records the engine's own pick as the recommendation.
-  const pilot = useMemo(
-    () => grip ? pilotStep(pilotEnrollment, history, grip, today()) : null,
-    [pilotEnrollment, history, grip]
-  );
-  const rec = useMemo(
-    () => pilotRecommendation(pilot, engineRec, { history, grip, freshMap, threeExpPriors }),
-    [pilot, engineRec, history, grip, freshMap, threeExpPriors]
-  );
   const recommendedZone = rec?.zone;
 
   // ── Climb-derived cookedness suggestion ──────────────────────
@@ -196,8 +204,8 @@ export function SessionPlanCard({
   // that could ever tell us what the athlete actually felt. The slider
   // now starts where the user left it and stays there until touched.
   const cookedSuggestion = useMemo(
-    () => suggestCookedFromClimbs(activities, today()),
-    [activities]
+    () => suggestCookedFromClimbs(activities, readinessDate),
+    [activities, readinessDate]
   );
 
   // ── Active zone — defaults to recommended, user can override via tiles ──
@@ -220,20 +228,6 @@ export function SessionPlanCard({
   const activeZone = isPeakTest ? "max_strength" : (overrideZone || recommendedZone);
   const isOverridden = isZoneOverridden;
 
-  // Reset the override when the grip changes — a Crusher pick shouldn't
-  // carry into Micro silently.
-  useEffect(() => {
-    setOverrideZone(null);
-    setSelectedSets(1);
-    setSetsTouched(false);
-    setMixedRequested(false);
-    setMixedOpening(null);
-    setUnlockFeatures([]);
-    setVolumeSetupOpen(false);
-    setVolumeGrips(grip ? [grip] : []);
-    setVolumeError(null);
-  }, [grip]);
-
   useEffect(() => {
     setSetsTouched(false);
   }, [volumeExperiment?.id]);
@@ -249,26 +243,19 @@ export function SessionPlanCard({
     () => hand === "Both" ? ["L", "R"] : [hand === "R" ? "R" : "L"],
     [hand]
   );
-  const ladder = useMemo(
-    () => {
-      if (!grip || !activeZone || isPeakTest || rec?.boundaryProbe) return null;
-      const domainLadder = computeDensityLadder(history, grip, activeZone, { expectedHands, today: today() });
-      // The pilot's session runs at its fixed target time; a ladder pinned
-      // at another time starts over there.
-      return isZoneOverridden || pilotUsesLadder(rec, domainLadder) ? domainLadder : null;
-    },
-    [
-      history, grip, activeZone, expectedHands, rec,
-      isPeakTest, isZoneOverridden,
-    ]
-  );
+  // Compute each ladder once. The recommended selection and an override
+  // at the same duration must resolve to the same per-hand loads.
+  const ladders = useMemo(() => {
+    if (!grip || !rec || rec.boundaryProbe) return {};
+    return Object.fromEntries(TRAINING_ZONE_KEYS.map(zone => [zone,
+      computeDensityLadder(history, grip, zone, {
+        expectedHands, today: readinessDate, targetDuration: GOAL_CONFIG[zone]?.refTime,
+      })]));
+  }, [grip, rec, history, expectedHands, readinessDate, GOAL_CONFIG]);
 
-  // ── Per-zone tiles (with cookedness scale-down) ─────────────────
-  // Every tile gets the same multiplier: the rate is a single published
-  // constant, not a per-grip or per-zone table (see cookedScaling.js).
+  // ── Per-zone references before the optional fatigue adjustment ──
   const curveRows = useMemo(() => {
     if (!grip) return null;
-    const fatigueMod = loadMultiplier;
     return ZONE_KEYS.map(key => {
       const cfg = GOAL_CONFIG[key];
       if (!cfg) return null;
@@ -290,10 +277,7 @@ export function SessionPlanCard({
       const base = { L: baseFor("L", pL), R: baseFor("R", pR) };
       return {
         key, label: cfg.label, emoji: cfg.emoji, color: cfg.color, T,
-        L: base.L != null ? workoutKg(base.L * fatigueMod) : null,
-        R: base.R != null ? workoutKg(base.R * fatigueMod) : null,
         base,
-        fatigueMod,
         deferredReason,
         // Preserve the explanation when the model applies a load floor.
         extrapFloored: Boolean(pL?.extrapFloored || pR?.extrapFloored),
@@ -306,21 +290,27 @@ export function SessionPlanCard({
           : "well-supported",
       };
     }).filter(Boolean);
-  }, [history, grip, freshMap, threeExpPriors, GOAL_CONFIG, loadMultiplier, rec]);
+  }, [history, grip, freshMap, threeExpPriors, GOAL_CONFIG, rec]);
 
-  const rows = useMemo(() => markUncertainDomainTimes(curveRows?.map(row => {
-    if (row.deferredReason || rec?.boundaryProbe || !TRAINING_ZONE_KEYS.includes(row.key)) return row;
-    const domainLadder = computeDensityLadder(history, grip, row.key, { expectedHands, today: today() });
-    if (!domainLadder) return row;
-    const ladderT = domainLadder.T ?? row.T;
-    const curveLoads = Object.fromEntries(["L", "R"].map(h => [h,
-      prescription(history, h, grip, ladderT, { freshMap, threeExpPriors })?.value ?? null]));
-    const loads = resolveDensityLadderLoads(domainLadder, curveLoads);
-    return { ...row, T: ladderT, reps: domainLadder.reps, ladder: domainLadder, resolvedLoads: loads,
-      L: loads?.L != null ? workoutKg(loads.L * loadMultiplier) : row.L,
-      R: loads?.R != null ? workoutKg(loads.R * loadMultiplier) : row.R,
-      base: { L: loads?.L ?? row.base.L, R: loads?.R ?? row.base.R } };
-  }), n => fmtW(n, unit)), [curveRows, rec, history, grip, expectedHands, freshMap, threeExpPriors, loadMultiplier, unit]);
+  const domainRows = useMemo(() => curveRows?.map(row => {
+    const ladder = ladders[row.key];
+    if (row.deferredReason || !ladder) return row;
+    const T = ladder.T ?? row.T;
+    const fallback = {};
+    for (const h of expectedHands) {
+      if (ladder.loadByHand?.[h] > 0) continue;
+      fallback[h] = T === row.T ? row.base[h]
+        : prescription(history, h, grip, T, { freshMap, threeExpPriors })?.value;
+    }
+    const base = resolveDensityLadderLoads(ladder, fallback) ?? {};
+    return { ...row, T, reps: ladder.reps, ladder, base };
+  }), [curveRows, ladders, expectedHands, history, grip, freshMap, threeExpPriors]);
+
+  const rows = useMemo(() => markUncertainDomainTimes(domainRows?.map(row => ({
+    ...row, fatigueMod: loadMultiplier,
+    L: row.base.L != null ? workoutKg(row.base.L * loadMultiplier) : null,
+    R: row.base.R != null ? workoutKg(row.base.R * loadMultiplier) : null,
+  })), n => fmtW(n, unit)), [domainRows, loadMultiplier, unit]);
 
   const mixedPlan = useMemo(() => {
     if (rec?.boundaryProbe) return null;
@@ -329,7 +319,6 @@ export function SessionPlanCard({
     return makeMixedDomainPlan(freshRows, opening, expectedHands);
   }, [curveRows, mixedOpening, expectedHands, recommendedZone, rec]);
 
-  const readinessDate = today();
   const betaAccess = useMemo(
     () => betaEligibility(history, readinessDate, grip),
     [history, readinessDate, grip]
@@ -439,37 +428,32 @@ export function SessionPlanCard({
   };
 
   // ── Active row — drives the bottom session-details panel ──────────────
-  const activeRow = activeZone && rows ? rows.find(r => r.key === activeZone) : null;
-  // T comes from rec (the engine's argmax in the continuous sweep) when
-  // we're on the recommended zone; from the zone's refTime when the user
-  // has overridden. The density ladder pins the PREVIOUS session's T
-  // for repeat (grip, zone) combos — protocol comparability requires
-  // holding T constant while reps climb, so the pin wins over both.
-  const curveT = isPeakTest
-    ? MAX_TEST_TARGET_S
-    : isZoneOverridden
-    ? activeRow?.T
-    : (rec?.T ?? activeRow?.T);
-  const activeT = ladder?.T ?? curveT;
-  // A first-rep miss removes that hand's old pin from the ladder.
-  // Re-fit at the same T using the now-complete session, then resolve
-  // the final next-workout loads with a guaranteed modest reduction
-  // if the curve itself did not move down. Missing hands from an
-  // incomplete Both-mode session also use their current curve load.
-  const ladderCurveLoadByHand = useMemo(() => {
-    if (!ladder || !(activeT > 0)) return null;
-    const out = {};
-    for (const h of expectedHands) {
-      if (Number(ladder.loadByHand?.[h]) > 0) continue;
-      const p = prescription(history, h, grip, activeT, { freshMap, threeExpPriors });
-      if (p?.value > 0) out[h] = p.value;
-    }
-    return out;
-  }, [ladder, activeT, expectedHands, history, grip, freshMap, threeExpPriors]);
-  const ladderPlanLoadByHand = useMemo(
-    () => resolveDensityLadderLoads(ladder, ladderCurveLoadByHand),
-    [ladder, ladderCurveLoadByHand]
-  );
+  const activeRow = domainRows?.find(row => row.key === activeZone);
+  // A pilot step keeps its fixed time. A return after a break carries no
+  // pinned time, so resolve it at the recommended duration, which can
+  // differ from the reference duration on that zone's alternative tile.
+  const recommendedRow = domainRows?.find(row => row.key === recommendedZone);
+  const recLadder = useMemo(() => {
+    const candidate = recommendedRow?.ladder;
+    if (!candidate || rec?.peakTest || !pilotUsesLadder(rec, candidate)) return null;
+    if (candidate.T != null || rec.T === recommendedRow.T) return candidate;
+    return computeDensityLadder(history, grip, recommendedZone, {
+      expectedHands, today: readinessDate, targetDuration: rec.T,
+    });
+  }, [rec, recommendedRow, history, grip, recommendedZone, expectedHands, readinessDate]);
+  const recommendedLoads = useMemo(() => {
+    if (!recLadder) return null;
+    if (recLadder.T != null || rec.T === recommendedRow.T) return shownLoads(recommendedRow.base);
+    const curve = Object.fromEntries(expectedHands.map(h => [h,
+      prescription(history, h, grip, rec.T, { freshMap, threeExpPriors })?.value]));
+    return resolveDensityLadderLoads(recLadder, curve);
+  }, [recLadder, recommendedRow, rec, expectedHands, history, grip, freshMap, threeExpPriors]);
+  const ladder = isZoneOverridden ? activeRow?.ladder : recLadder;
+  const activeT = isPeakTest ? MAX_TEST_TARGET_S
+    : isZoneOverridden ? activeRow?.T : (ladder?.T ?? rec?.T ?? activeRow?.T);
+  const ladderPlanLoadByHand = useMemo(() => !ladder ? null
+    : isZoneOverridden ? shownLoads(activeRow.base) : recommendedLoads,
+  [ladder, isZoneOverridden, activeRow, recommendedLoads]);
   // Per-hand load values used to feed a separate "active TARGET/LOAD"
   // big-numbers panel — that panel was retired May 2026 since the
   // Recommended button (above) and the highlighted alternative tile
@@ -519,6 +503,11 @@ export function SessionPlanCard({
     overridden: isOverridden, source, selected, ladder: planLadder,
   });
   useEffect(() => {
+    // A sync, edit or deletion can also remove a plan on the same grip.
+    if (!rec || !activeZone || !activeT) {
+      onApplyPlan?.(PLAN_DEFAULTS, readinessDate);
+      return;
+    }
     if (mixedEnabled) {
       const first = mixedPlan.steps[0];
       onApplyPlan?.({
@@ -534,10 +523,9 @@ export function SessionPlanCard({
         volumePlan: null,
         decision: decisionFor("chaos", { zone: first.zone, t_s: first.targetTime, reps: 5,
           rest_s: MIXED_DOMAIN_REST_S, sets: plannedSets, load_by_hand: first.loadByHand }),
-      });
+      }, readinessDate);
       return;
     }
-    if (!activeZone || !activeT) return;
     const boundaryLoads = rec?.boundaryProbe && !isOverridden ? rec.loadByHand : null;
     const planLadder = !isPeakTest && ladder ? ladder : null;
     // Start runs the loads shown for this selection, never a fresh
@@ -565,12 +553,12 @@ export function SessionPlanCard({
           volume: !!(volumeEnabled && activeVolumePlan),
           load_by_hand: planLadder ? ladderPlanLoadByHand : plannedLoads },
         planLadder),
-    });
+    }, readinessDate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeZone, activeT, reps, rest, ladder, ladderPlanLoadByHand, activeRow?.base,
     rec, isOverridden, isPeakTest, mixedEnabled, mixedPlan,
-    volumeEnabled, activeVolumePlan, plannedSets,
+    volumeEnabled, activeVolumePlan, plannedSets, readinessDate, history,
   ]);
 
   // ── Empty / loading states ───────────────────────────────────
@@ -590,8 +578,7 @@ export function SessionPlanCard({
       <Card style={{ marginBottom: 16, padding: "20px 18px" }}>
         {plannerHeader || <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>Session Plan</div>}
         <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>
-          Need at least 2 reps on this grip to fit a curve. Run a probe
-          session at any duration to get started.
+          No supported load for this grip yet. Start a session to measure or enter the load you use.
         </div>
         {plannerFooter}
       </Card>
@@ -608,59 +595,64 @@ export function SessionPlanCard({
   // those ARE the numbers on screen — and the curve's own decisive
   // factor drops into Details.
   const ladderText = (() => {
-    if (!ladder || isOverridden) return null;
-    const lb = ladder.basis;
-    const lMult = loadMultiplier;
-    const loadStr = ["L", "R"]
-      .filter(h => ladderPlanLoadByHand?.[h] != null)
-      .map(h => `${h} ${fmtW(workoutKg(ladderPlanLoadByHand[h] * lMult), unit)}`)
-      .join(" / ");
-    const notes = [];
-    if (Object.keys(lb.boundedByHand || {}).length) {
-      notes.push("pin capped by the engine's load ceiling");
-    }
+    // This explanation belongs to the recommended button, even while
+    // an alternative tile is selected.
+    if (!recLadder) return null;
+    const lb = recLadder.basis;
+    const hands = ["L", "R"].filter(h => recommendedLoads?.[h] > 0);
+    if (!hands.length) return "No supported load for this duration. Record the load you use.";
+    const loadStr = hands.map(h => {
+      const base = recommendedLoads[h];
+      const from = loadMultiplier < 1 ? `${fmtW(workoutKg(base), unit)} → ` : "";
+      return `${h} ${from}${fmtW(workoutKg(base * loadMultiplier), unit)}`;
+    }).join(" / ");
+    const capped = Object.keys(lb.boundedByHand || {});
     const floored = Object.keys(lb.flooredByHand || {});
-    if (floored.length) {
-      notes.push(`${floored.join("/")} raised to a load you've already held this long`);
+    if (capped.length || floored.length || loadMultiplier < 1) {
+      const notes = [
+        capped.length && `${capped.join("/")} capped by your current load ceiling`,
+        floored.length && `${floored.join("/")} based on a load you held for at least ${recLadder.T}s`,
+        loadMultiplier < 1 && "Base target → fatigue-adjusted target",
+      ].filter(Boolean);
+      return `${notes.join(" · ")}. ${recLadder.reps} reps at ${loadStr} ${unit}.`;
     }
-    const suffix = notes.length ? ` — ${notes.join("; ")}` : "";
     const repOnes = hands => hands.map(h => `${h} rep 1 ${lb.firstRepSecByHand[h]}s`).join(", ");
-    const overshoots = repOnes(overshootRaisedHands(ladder, ladderPlanLoadByHand));
-    const raised = overshoots ? `; ${overshoots} ran well past it, so that hand's load rises` : "";
-    if (ladder.decision === "return") {
-      return `ladder: first session in ${lb.daysAway} days → ${ladder.reps} reps, ${Math.round(LADDER_RECALIBRATION_STEP_FRAC * 100)}% under your curve (${loadStr} ${unit})`;
+    const overshoots = repOnes(overshootRaisedHands(recLadder, recommendedLoads));
+    const raised = overshoots ? ` ${overshoots} exceeded the target, so that hand’s base load rises.` : "";
+    if (recLadder.decision === "return") {
+      return `Your first session in ${lb.daysAway} days → ${recLadder.reps} reps, ${Math.round(LADDER_RECALIBRATION_STEP_FRAC * 100)}% under your curve (${loadStr} ${unit})`;
     }
-    if (ladder.decision === "recalibrate") {
+    if (recLadder.decision === "recalibrate") {
       const misses = lb.shortfallHands
         .map(h => `${h} rep 1 ${lb.firstRepSecByHand[h]}s`)
         .join(", ");
-      return `ladder: ${misses} ended before the ${lb.firstRepTargetSec}s minimum for a ${ladder.T}s target → next workout lowers load (${loadStr} ${unit}) and repeats ${ladder.reps} reps${raised}${suffix}`;
+      return `${misses} ended before the ${lb.firstRepTargetSec}s minimum for a ${recLadder.T}s target. Repeat ${recLadder.reps} reps at ${loadStr} ${unit}.${raised}`;
     }
-    if (ladder.decision === "recalibrate_up") {
+    if (recLadder.decision === "recalibrate_up") {
       return overshoots
-        ? `ladder: ${overshoots} ran well past the ${ladder.T}s target → load rises to match your curve (${loadStr} ${unit}), same ${ladder.reps} reps${suffix}`
-        : `ladder: ${repOnes(lb.overshootHands)} ran well past the ${ladder.T}s target, but your curve doesn't support more load yet → same load (${loadStr} ${unit}), same ${ladder.reps} reps${suffix}`;
+        ? `${overshoots} exceeded the ${recLadder.T}s target. Repeat ${recLadder.reps} reps at a higher load (${loadStr} ${unit}).`
+        : `${repOnes(lb.overshootHands)} exceeded the ${recLadder.T}s target. Your curve supports repeating ${recLadder.reps} reps at ${loadStr} ${unit}.`;
     }
-    if (ladder.decision === "incomplete") {
+    if (recLadder.decision === "incomplete") {
       const earlier = lb.earlierSessionHands || [];
       const absent = lb.missingHands.filter(h => !earlier.includes(h));
       const detail = lb.missingHands.length > 0
         ? [absent.length ? `missing ${absent.join("/")}` : null,
-          earlier.length ? `${earlier.join("/")} had an earlier session that day` : null].filter(Boolean).join("; ")
+          earlier.length ? `${earlier.join("/")} had an earlier session that day` : null].filter(Boolean).join(" · ")
         : lb.unevenRepCounts ? "uneven rep counts" : "measurements were not comparable";
-      return `ladder: last workout incomplete (${detail}) → repeat ${ladder.reps} reps, no advance (${loadStr} ${unit})${suffix}`;
+      return `The ladder marked your last workout incomplete (${detail}). Repeat ${recLadder.reps} reps at ${loadStr} ${unit}.`;
     }
     if (lb.adjustedSession) {
       const restored = Object.keys(lb.restoredPlanByHand || {}).length > 0;
-      return `ladder: last workout used an adjusted load → repeat ${ladder.reps} reps${restored ? " at the saved base target" : " at the recorded target"} (${loadStr} ${unit}), no advance${suffix}`;
+      return `Your last workout used an adjusted load. Repeat ${recLadder.reps} reps at the ${restored ? "saved base" : "recorded"} target (${loadStr} ${unit}).`;
     }
-    if (ladder.decision === "advance") {
-      return `ladder: last rep ${lb.lastRepSec}s ≥ ${lb.gateSec}s gate → ${ladder.reps} reps, same load (${loadStr} ${unit})${suffix}`;
+    if (recLadder.decision === "advance") {
+      return `Your last rep lasted ${lb.lastRepSec}s, meeting the ${lb.gateSec}s threshold. Move to ${recLadder.reps} reps at ${loadStr} ${unit}.`;
     }
-    if (ladder.decision === "repeat") {
-      return `ladder: last rep ${lb.lastRepSec}s < ${lb.gateSec}s gate → repeat ${ladder.reps} reps, same load (${loadStr} ${unit})${suffix}`;
+    if (recLadder.decision === "repeat") {
+      return `Your last rep lasted ${lb.lastRepSec}s, below the ${lb.gateSec}s threshold. Repeat ${recLadder.reps} reps at ${loadStr} ${unit}.`;
     }
-    return `ladder: topped out at ${LADDER_MAX_REPS} reps → +${Math.round(LADDER_LOAD_STEP_FRAC * 100)}% load (${loadStr} ${unit}), back to ${LADDER_MIN_REPS} reps${suffix}`;
+    return `You completed ${LADDER_MAX_REPS} reps. Restart at ${LADDER_MIN_REPS} reps with a ${Math.round(LADDER_LOAD_STEP_FRAC * 100)}% increase over that load (${loadStr} ${unit}).`;
   })();
   const pilotWhy = rec.pilot
     ? `${EMPHASIS_BLOCK_NAME[rec.pilot.emphasis]} · step ${rec.pilot.step} of ${rec.pilot.cycleLength}`
@@ -891,16 +883,17 @@ export function SessionPlanCard({
         // the Why line, the Hangs/Rest/Time strip, and the live session.
         // Under a tile override the ladder belongs to the override zone,
         // so the Recommended card reads its own domain plan.
-        const recommendedRow = rows.find(row => row.key === recommendedZone);
-        const rowLadder = pilotUsesLadder(rec, recommendedRow?.ladder) ? recommendedRow?.ladder : null;
-        const recLadder = isOverridden ? rowLadder : ladder;
-        const recommendedLoads = isOverridden ? (rowLadder ? recommendedRow?.resolvedLoads : null) : ladderPlanLoadByHand;
-        const purpose = rec.peakTest ? { label: 'Measure your peak', text: 'Three brief pulls per hand help us measure your maximum force.' } : trainingPurpose(rec, recLadder, recommendedLoads);
+        const recommendationTile = rows.find(row => row.key === recommendedZone);
+        const purpose = rec.peakTest
+          ? { label: 'Measure your peak', text: 'Three brief pulls per hand help us measure your maximum force.' }
+          : recLadder && recMult < 1 && recommendedLoads
+          ? { label: 'Adjusted for fatigue', text: 'Your chosen reduction applies to the base targets for this session.' }
+          : trainingPurpose(rec, recLadder, recommendedLoads);
         const recT = recLadder?.T ?? rec.T;
         let recLoadKg, recL, recR;
-        if (recLadder && recommendedLoads) {
-          recL = recommendedLoads.L != null ? workoutKg(recommendedLoads.L * recMult) : null;
-          recR = recommendedLoads.R != null ? workoutKg(recommendedLoads.R * recMult) : null;
+        if (recLadder) {
+          recL = recommendedLoads?.L != null ? workoutKg(recommendedLoads.L * recMult) : null;
+          recR = recommendedLoads?.R != null ? workoutKg(recommendedLoads.R * recMult) : null;
           const vals = [recL, recR].filter(v => v != null);
           recLoadKg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
         } else {
@@ -960,18 +953,14 @@ export function SessionPlanCard({
                 <div style={{ fontSize: 36, fontWeight: 800, color: C.blue, lineHeight: 1 }}>
                   {fmtW(recLoadKg, unit)}<span style={{ fontSize: 11, color: C.muted, marginLeft: 4 }}>{unit}</span>
                 </div>
-                {(recL != null || recR != null) && (
-                  <div style={{ fontSize: 12, color: C.muted, marginTop: 6 }}>
-                    {recL != null && <>L {fmtW(recL, unit)}</>}
-                    {recL != null && recR != null && " · "}
-                    {recR != null && <>R {fmtW(recR, unit)}</>}
-                  </div>
-                )}
+                <div style={{ fontSize: 12, color: C.muted, marginTop: 6 }}>
+                  L {fmtW(recL, unit)} · R {fmtW(recR, unit)}
+                </div>
               </div></>}
 
             </div>
-            {recommendedRow?.uncertainTimeHands?.length > 0 && !rec.peakTest && <p style={{ fontSize: 12, color: C.muted }}>
-              Starting load · hold time uncertain for {recommendedRow.uncertainTimeHands.join(" / ")}. The duration is a training goal, not a confirmed failure prediction.
+            {recommendationTile?.uncertainTimeHands?.length > 0 && !rec.peakTest && <p style={{ fontSize: 12, color: C.muted }}>
+              Starting load · hold time uncertain for {recommendationTile.uncertainTimeHands.join(" / ")}. The duration is a training goal, not a confirmed failure prediction.
             </p>}
             <div style={{ marginTop: 12, fontSize: 16, lineHeight: 1.5, color: C.text, textAlign: "left" }}><b>{purpose.label}:</b> {purpose.text}</div>
             <div style={{ marginTop: 10, fontSize: 11, color: C.muted, lineHeight: 1.5 }}>
@@ -1158,7 +1147,7 @@ export function SessionPlanCard({
       {/* Start sits directly under today's plan, above the list of
           alternatives, so it is reachable without scrolling past them. */}
       {hand === 'Both' && <p style={{ fontSize: 12, color: C.muted, marginTop: 16 }}>
-        Today starts with your {startingHandForDay(history, ymdLocal()) === 'L' ? 'left' : 'right'} hand.
+        Today starts with your {startingHandForDay(history, readinessDate) === 'L' ? 'left' : 'right'} hand.
       </p>}
       {plannerFooter}
 
@@ -1186,6 +1175,9 @@ export function SessionPlanCard({
           const isRec = r.key === recommendedZone;
           const dim = r.reliability === "extrapolation";
           const deferred = Boolean(r.deferredReason);
+          const progression = ladderLimitLabel(r.ladder) || (r.fatigueMod < 1 && "adjusted for fatigue")
+            || (r.ladder?.decision === 'recalibrate_up' && !overshootRaisedHands(r.ladder, r.base).length
+              ? 'hold target' : progressionLabel(r.ladder?.decision));
           const scalePct = r.fatigueMod < 0.999 ? Math.round((1 - r.fatigueMod) * 100) : 0;
           return (
             <button
@@ -1223,7 +1215,7 @@ export function SessionPlanCard({
                   <span style={{ fontSize: "var(--session-choice-duration-size, 18px)", fontWeight: 700, color: C.text, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
                     {r.T}s
                   </span>
-                  {r.reps && <span style={{ display: "block" }}>{r.reps} reps · {progressionLabel(r.ladder?.decision)}</span>}
+                  {r.reps && <span style={{ display: "block" }}>{r.reps} reps · {progression}</span>}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>

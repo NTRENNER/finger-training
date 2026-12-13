@@ -23,16 +23,22 @@ afterEach(() => { jest.useRealTimers(); delete navigator.bluetooth; });
 
 // Real sensor hook and real warm-up view. Only the physical BLE transport
 // and generated durations are substituted so an entire sequence is fast.
-async function setup({ peak = false, crusherPeak = false } = {}) {
-  let listener, hook;
+async function setup({ peak = false, crusherPeak = false, failFirstStart = false } = {}) {
+  let hook;
+  const listeners = new Set();
   let lastSampleMs = null;
   let streaming = false;
   const commands = [];
-  const data = { addEventListener: (_, cb) => { listener = cb; }, removeEventListener: jest.fn(),
+  const data = { addEventListener: (_, cb) => listeners.add(cb), removeEventListener: (_, cb) => listeners.delete(cb),
     startNotifications: async () => {}, stopNotifications: async () => {} };
   const control = { writeValue: async bytes => {
     commands.push(bytes[0]);
-    if (bytes[0] === CMD_START[0]) streaming = true;
+    if (bytes[0] === CMD_START[0]) {
+      if (failFirstStart && commands.filter(code => code === CMD_START[0]).length === 1) {
+        throw new Error("Start failed");
+      }
+      streaming = true;
+    }
     if (bytes[0] === CMD_STOP[0]) streaming = false;
   } };
   const device = { addEventListener: jest.fn(), removeEventListener: jest.fn(), gatt: {
@@ -62,7 +68,7 @@ async function setup({ peak = false, crusherPeak = false } = {}) {
     const value = new DataView(new ArrayBuffer(10));
     value.setUint8(0, 1); value.setUint8(1, 8);
     value.setFloat32(2, kg, true); value.setUint32(6, (sampleMs * 1000) >>> 0, true);
-    act(() => listener({ target: { value } }));
+    act(() => listeners.forEach(listener => listener({ target: { value } })));
   };
   const hold = (kg, ms) => {
     send(kg);
@@ -71,8 +77,27 @@ async function setup({ peak = false, crusherPeak = false } = {}) {
     }
   };
   const rest = () => { hold(0, 2000); };
-  return { ...view, leaveTab: () => view.rerender(<Harness tabVisible={false} />), returnTab: () => view.rerender(<Harness />), hideWarmup: () => view.rerender(<Harness visible={false} />), send, hold, rest, commands, onClose, addReps };
+  return { ...view, listeners, leaveTab: () => view.rerender(<Harness tabVisible={false} />), returnTab: () => view.rerender(<Harness />), hideWarmup: () => view.rerender(<Harness visible={false} />), send, hold, rest, commands, onClose, addReps };
 }
+
+test("Retry rep re-arms a failed sensor start exactly once without adding a listener", async () => {
+  const { commands, listeners, hold } = await setup({ failFirstStart: true });
+  expect(await screen.findByText("Warm-up paused")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry rep" }));
+  await waitFor(() => expect(commands.filter(code => code === CMD_START[0])).toHaveLength(2));
+  expect(listeners.size).toBe(1);
+  hold(25, 1000);
+  expect(screen.getByRole("timer", { name: "Hold time" })).toHaveTextContent("1");
+  hold(25, 1000);
+  expect(screen.getByRole("timer", { name: "Rest" })).toBeInTheDocument();
+});
+
+test("a 2.7 kg Micro hold completes at the prescribed weight", async () => {
+  generateWarmupProtocol.mockReturnValue({ ...protocol, steps: [hang("Easy hold", "Micro", 2.7), ...protocol.steps] });
+  const { hold } = await setup();
+  hold(2.7, 2000);
+  expect(screen.getByRole("timer", { name: "Rest" })).toBeInTheDocument();
+});
 
 test("first timed hold, rest release, and the next pull use one uninterrupted sensor stream", async () => {
   const { hold, rest, commands } = await setup();

@@ -92,10 +92,12 @@ hypothesis.
 ## Block dose
 
 Finger training follows every climbing session, and any grip may be trained
-on consecutive days. Every session on a grip takes that grip's **next step
-in its cycle**, repeating the cycle as needed. How many sessions a block
-holds is whatever the athlete's routine produces; counts are recorded, and a
-difference of more than 25% between blocks is flagged.
+on consecutive days. The app advances the emphasis cycle once per
+**grip-day** (one grip trained on one local date). Two sessions on the
+same grip that day use the same step and add two sessions of exposure.
+The report tracks both counts and flags a difference of more than 25%
+in mean weekly session count between blocks. See the December 13 note
+for the difference from the original description.
 
 **Micro (A1's primary grip, about two sessions a week):**
 
@@ -146,10 +148,10 @@ difference of more than 25% between blocks is flagged.
 
 Every session is to failure, so the blocks measure themselves:
 
-- **Session openers.** Each session's first rep (set 1, rep 1) is a fresh,
-  to-failure measurement at a known load and duration. The days since that
-  grip's previous session are recorded with it, because a session the day
-  after another may carry residual fatigue.
+- **Session openers.** The standard analysis uses the eligible opener
+  (set 1, rep 1) of the first training session that day for each grip and
+  hand. It records days since the grip's previous training day. A separate
+  analysis checks how the results change when rested later sessions count.
 - **Peak force.** The warm-up Peak Tests, before climbing, on almost every
   climbing day.
 - **Yardstick.** Each grip and hand is scored against its curve **frozen at
@@ -158,9 +160,10 @@ Every session is to failure, so the blocks measure themselves:
   read as a percentage above or below the yardstick at its duration. The
   yardstick's own shape errors stay constant through the pilot, so they
   largely cancel when the same duration is compared over time.
-- **Fixed-load checks.** The ladder repeats the same load across sessions
-  in a domain within a block (for Micro, cycle steps 1 and 5, 2 and 6, 3 and
-  7), giving direct changes in time to failure at an unchanged load.
+- **Fixed-load checks.** The ladder can repeat a prescription within a
+  block (for Micro, cycle steps 1 and 5, 2 and 6, 3 and 7). Compare the
+  recorded forces before interpreting a change in time to failure as a
+  fixed-load result. The December 13 note defines the reporting tolerance.
 - **Both ends in every block.** The maintenance sessions cover the other
   end of the curve, and the Peak Tests cover max.
 - **Trade-off accepted:** there is no fixed-load before-and-after across
@@ -303,8 +306,8 @@ decide whether to run the reverse pair and to invite others.
   (src/model/pilotAnalysis.js) reports the frozen yardstick, every opener
   against it, the change at each end of the curve per window (coverage
   reference and blocks; within grip and hand, with a 90% day-bootstrap
-  range), the Peak Test trend (each test is the best of its pulls, so a
-  slipped pull does not count), same-load repeats, the whole-curve refit,
+  range), the warm-up Peak Test trend (daily maximum per grip and hand),
+  repeated prescriptions and measured matches, the whole-curve refit,
   training exposure, and weekly background load with the 25% flag. Exports
   stay in `scripts/data/` (ignored).
 - **Opener-rule check (2026-11-30, analysis v2):** the report also shows the
@@ -364,6 +367,57 @@ after block B and must be labeled that way in any later write-up.
 
 This clarification changes no training decision, stored record, prescribed
 load, progression step, measurement rule or pre-registered calendar.
+
+### 2026-12-13 · Offline reporting corrections, analysis v4
+
+The original dose description said that each session advanced the cycle.
+The app has always counted earlier grip-days within the block. Keep that
+sequence through the pilot, including the switch to regular rotation on
+December 28. Repeated sessions still contribute work. Where a session ID
+is missing, use its start timestamp. Older rows with neither identifier
+share one session per grip-day and may undercount sessions.
+
+Check each window's `decisions` against the intended freeze. The report
+counts sessions by recorded curve, progression and recommender version.
+It also counts overrides, ladder floors and missing decisions. Missing
+stamps cannot establish adherence. Older decision logs could attribute
+several bounds to one adjustment. Use decision log v3's individual stages
+to explain new adjustments and leave earlier attributions uncertain.
+
+- The inclusive cutoff determines which windows have closed. Open windows
+  show observation dates and counts. Full-window trends, openers-only
+  levels and the alternative opener estimates wait until close. Closed
+  trends still scale the fitted rate to the calendar window, so check
+  the observed span. Weekly means and the 25% flag use complete Monday
+  through Sunday weeks only. Partial weeks remain visible in the JSON.
+- Primary and exploratory peak comparisons both use valid v2 warm-up
+  peaks. Standalone tests are excluded.
+- `repeated_prescriptions` compares the last and first eligible opener
+  on different dates at the same planned load, grip, hand and target
+  duration within a window. Manual History entries have no app plan.
+  The `fixed_load` subset requires matching setup IDs, no recorded
+  override and two measured forces each within 5% of plan, with the last
+  within 5% of the first. This descriptive tolerance was chosen during
+  the pilot. Missing setup IDs cannot establish equipment continuity.
+- Rebuild the pre-pilot yardstick using eligibility at `84c1000`. Typed
+  settings and accepted plans affect ordering but are excluded from
+  interval selection and fitting **for this reference only**. The v1
+  regression uses synthetic data. For each athlete, compare against the
+  original archived v1 report or its `yardstick` object with
+  `--yardstick <archive.json>`. A mismatch in cutoff, protocol version,
+  grips, hands, sample counts, coefficients or balanced scores stops the
+  report. Without an archive, the result is explicitly unverified.
+  Check `uncertain_hand_days` when exporting again. Omitting start times
+  can change which opening holds qualify even when every ID is present.
+  Keep measured start times, session IDs and recording details in the
+  export. Never use upload times to fill missing starts.
+- Count retained attempts once in exposure and weekly load totals. An
+  earlier attempt with a missing load contributes its recorded duration
+  only. It cannot supply independent fresh capacity.
+- Keep the previous reports and corrected JSON side by side with their
+  respective analysis versions and the same data cutoff. Use one athlete
+  per export across reps, activities and workouts. Mixed or partial
+  account labels stop the report. Check fully unlabelled exports at source.
 
 ## Calendar
 

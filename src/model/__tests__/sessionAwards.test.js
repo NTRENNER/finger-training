@@ -156,3 +156,16 @@ describe("typed-in loads", () => {
     expect(types(run([opener], before))).toContain("curve:L");
   });
 });
+
+test("a switch to elapsed timing cannot earn a last-time award from ramp time alone", () => {
+  const current = micro({ date: "2026-12-01", session_id: "now", target_duration: 70, actual_time_s: 81,
+    load_provenance: "nominal_setting", manual_load_kg: 12, prescribed_load_kg: 15, avg_force_kg: null });
+  const previous = micro({ date: "2026-11-28", session_id: "old", target_duration: 70,
+    avg_force_kg: 12, actual_time_s: 70, force_recording: { basis: "target_acquired", acquisition_s: 10 } });
+  const metrics = earlier => sessionAwardMetrics({
+    before: [earlier], reps: [current], grip: "Micro", targetTime: 70, hands: ["L"],
+  })[0];
+  expect(metrics(previous).lastTime.timeRatio).toBeCloseTo(81 / 80);
+  expect(types(run([current], [previous]))).not.toContain("last_time:L");
+  expect(metrics({ ...previous, force_recording: { basis: "target_acquired" } }).lastTime).toBeNull();
+});

@@ -1,5 +1,25 @@
 # Prospective prediction review
 
+## December 13, 2026 · Current-curve checkpoint
+
+The experiment identifier describes the forecast format. It cannot identify
+the deployed curve. New forecasts stamp the curve version before the hold.
+For older forecasts the app can use a matching decision record. Conflicting
+or absent stamps cannot advance the checkpoint. The offline report can also
+resolve a missing stamp from a known Git build.
+
+Count comparable, first-session opening holds for each grip and hand using
+the current curve. Establish order using all training work, including earlier
+interrupted attempts. Only a standard target of at least 12 seconds qualifies.
+Count each date once. Both the main and experimental comparison use this
+restriction. The ten-day checkpoint invites descriptive review. Prospective
+confirmation under the [roadmap](model-roadmap.md) remains separate.
+
+Historical totals include all comparable opening forecasts from this
+experiment, grouped by recorded version. The download preserves the full
+forecasts and all-session scores separately. Later-rep recovery uses its own
+eligibility rules and cannot advance an opening checkpoint.
+
 Historical analysis is now available in the same card: choose **Review earlier
 workouts**. It runs in a worker on demand, without blocking training or changing
 records. History changes invalidate the displayed result. A separate download

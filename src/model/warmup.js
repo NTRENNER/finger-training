@@ -59,7 +59,7 @@ import {
   buildThreeExpPriors,
   THREE_EXP_LAMBDA_DEFAULT,
 } from "./threeExp.js";
-import { effectiveLoad, SANE_MAX_KG, curveFitReps } from "./load.js";
+import { effectiveLoad, SANE_MAX_KG, curveFitReps, isSeedArtifactRep } from "./load.js";
 import { computePersonalRecoveryTaus } from "./recoveryFit.js";
 import { PHYS_MODEL_DEFAULT } from "./fatigue.js";
 
@@ -189,7 +189,7 @@ function getRecentPeakMVC(history, grip, daysOld = 90) {
   const cutoffMs = Date.now() - daysOld * 24 * 60 * 60 * 1000;
   let maxPeak = 0;
   for (const r of history) {
-    if (r?.grip !== grip || !isValidFailureRep(r)) continue;
+    if (r?.grip !== grip || !isValidFailureRep(r) || isSeedArtifactRep(r)) continue;
     const peak = Number(r?.peak_force_kg);
     if (!Number.isFinite(peak) || peak <= 0 || peak >= SANE_MAX_KG) continue;
     if (r.date) {

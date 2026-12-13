@@ -30,3 +30,17 @@ test('an in-flight acknowledgement cannot discard a newly queued slot', async ()
   await flushRepSlotDeletions();
   expect(pendingRepSlotDeletions()).toEqual([]);
 });
+
+test('an additional flush requested during upload drains later hand moves too', async () => {
+  let release;
+  pushRepSlotTombstones.mockImplementationOnce(() => new Promise(r => { release = r; }));
+  pushRepSlotTombstones.mockResolvedValue(true);
+  enqueueRepSlotDeletions([slot(1)]);
+  const first = flushRepSlotDeletions();
+  enqueueRepSlotDeletions([slot(2)]);
+  const next = flushRepSlotDeletions();
+  release(true);
+  await Promise.all([first, next]);
+  expect(pendingRepSlotDeletions()).toEqual([]);
+  expect(pushRepSlotTombstones).toHaveBeenLastCalledWith([slot(2)]);
+});

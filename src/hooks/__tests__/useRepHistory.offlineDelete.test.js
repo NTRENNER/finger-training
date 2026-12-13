@@ -5,16 +5,17 @@
 // hid it.
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useRepHistory } from "../useRepHistory.js";
-import { saveLS, loadLS, LS_HISTORY_KEY, LS_REP_DELETED_KEY } from "../../lib/storage.js";
+import { saveLS, loadLS, LS_HISTORY_KEY, LS_REP_DELETED_KEY, LS_REP_SLOT_DELETE_QUEUE_KEY } from "../../lib/storage.js";
 import * as sync from "../../lib/sync.js";
 import { syncWorkoutSessions } from "../../lib/workoutSync.js";
 
+let mockHoldDelete;
 const mockDeleteResult = { error: null };
 jest.mock("../../lib/supabase.js", () => {
   const chain = () => {
     const c = {
       eq: () => c, or: () => c, in: () => c, select: () => c,
-      then: (resolve) => resolve({ data: [], ...mockDeleteResult }),
+      then: (resolve) => Promise.resolve(mockHoldDelete).then(() => resolve({ data: [], ...mockDeleteResult })),
     };
     return c;
   };
@@ -47,6 +48,7 @@ const user = { id: "user-1" };
 
 // Mock implementations are reset between tests, so set them here.
 function online() {
+  mockHoldDelete = null;
   mockDeleteResult.error = null;
   syncWorkoutSessions.mockResolvedValue();
   sync.flushQueue.mockResolvedValue(0);
@@ -247,3 +249,81 @@ test('a sync cancelled by a saved rep runs again and ends synced', async () => {
   expect(sync.fetchReps).toHaveBeenCalledTimes(2);
   expect(result.current.history.map(r => r.id)).toEqual(['rep-new', 'rep-a']);
 });
+
+test('rapid moves reserve distinct slots and survive app close before cloud deletes finish', async () => {
+  const a = rep('rep-a', 1), b = rep('rep-b', 2);
+  saveLS(LS_HISTORY_KEY, [a, b]);
+  sync.fetchReps.mockResolvedValue([a, b]);
+  const view = renderHook(() => useRepHistory({ user }));
+  await waitFor(() => expect(view.result.current.historySynced).toBe(true));
+  let release, one, two;
+  mockHoldDelete = new Promise(resolve => { release = resolve; });
+  sync.flushQueue.mockReturnValue(mockHoldDelete);
+  sync.deleteRepsByIds.mockReturnValue(mockHoldDelete);
+  await act(async () => {
+    one = view.result.current.updateRep(a, { hand: 'R', actual_time_s: 31 });
+    two = view.result.current.updateRep(b, { hand: 'R', actual_time_s: 32 });
+  });
+  view.unmount();
+  const stored = loadLS(LS_HISTORY_KEY);
+  const queued = loadLS(sync.LS_QUEUE_KEY);
+  const { result: reopened } = renderHook(() => useRepHistory({ user: null }));
+  await act(async () => { release(true); await Promise.all([one, two]); });
+  const slots = rows => rows.map(sync.repSlotKey).sort();
+  expect(slots(stored)).toEqual(['s1|1|1|R', 's1|1|2|R']);
+  expect(slots(queued)).toEqual(slots(stored));
+  expect(reopened.current.history).toEqual(stored);
+  expect(stored.find(r => r.rep_num === 2).actual_time_s).toBe(32);
+  expect(loadLS(LS_REP_DELETED_KEY)).toEqual(['rep-a', 'rep-b']);
+});
+
+test('a session correction back to a deleted slot moves to a fresh slot and survives refresh', async () => {
+  const a = rep('rep-a', 1);
+  saveLS(LS_HISTORY_KEY, [a]);
+  sync.fetchReps.mockResolvedValue([a]);
+  const { result } = renderHook(() => useRepHistory({ user }));
+  await waitFor(() => expect(result.current.historySynced).toBe(true));
+  await act(async () => { await result.current.updateRep(a, { hand: 'R' }); });
+  const onRight = result.current.history[0];
+  await act(async () => { await result.current.updateSession('s1', { hand: 'L', grip: 'Micro' }); });
+  const moved = result.current.history[0];
+  expect(sync.repSlotKey(moved)).toBe('s1|1|2|L');
+  expect(moved.grip).toBe('Micro');
+  expect(moved.id).not.toBe(onRight.id);
+  expect(loadLS(LS_REP_DELETED_KEY)).toEqual(['rep-a', onRight.id]);
+  sync.fetchRepSlotTombstoneKeys.mockResolvedValue(['s1|1|1|L', 's1|1|1|R']);
+  sync.fetchReps.mockResolvedValue([moved]);
+  await act(async () => { await result.current.refreshHistory(); });
+  expect(result.current.history).toEqual([moved]);
+});
+
+test.each([sync.LS_QUEUE_KEY, LS_REP_SLOT_DELETE_QUEUE_KEY, LS_REP_DELETED_KEY, LS_HISTORY_KEY])(
+  'an unwritable %s keeps the original rep and never sends a delete', async failedKey => {
+    const a = rep('rep-a', 1);
+    saveLS(LS_HISTORY_KEY, [a]);
+    sync.fetchReps.mockResolvedValue([a]);
+    const { result } = renderHook(() => useRepHistory({ user }));
+    await waitFor(() => expect(result.current.historySynced).toBe(true));
+    const original = Storage.prototype.setItem;
+    const write = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+      if (key.endsWith(failedKey)) throw new DOMException('full', 'QuotaExceededError');
+      original.call(this, key, value);
+    });
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await act(async () => { await result.current.updateRep(a, { hand: 'R' }); });
+      expect(result.current.persistenceStatus).toBe('failed');
+      expect(result.current.history).toEqual([a]);
+      expect(loadLS(LS_HISTORY_KEY)).toEqual([a]);
+      expect(loadLS(sync.LS_QUEUE_KEY) || []).toEqual([]);
+      expect(loadLS(LS_REP_DELETED_KEY) || []).toEqual([]);
+      expect(loadLS(LS_REP_SLOT_DELETE_QUEUE_KEY) || []).toEqual([]);
+      expect(sync.deleteRepsByIds).not.toHaveBeenCalled();
+      expect(sync.pushRepTombstones).not.toHaveBeenCalled();
+      expect(sync.pushRepSlotTombstones).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+      error.mockRestore();
+    }
+  }
+);

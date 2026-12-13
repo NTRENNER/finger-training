@@ -112,6 +112,8 @@ const isPlausibleBatteryMv = mv => mv >= 1800 && mv <= 5500;
 // ─────────────────────────────────────────────────────────────
 // useTindeq() — React hook wrapper around the BLE GATT API
 // ─────────────────────────────────────────────────────────────
+const GENERIC_PULL_THRESHOLDS = repDetectionThresholds(null);
+
 function forceDecision(detector, endTs, stopReason, releaseDetection = null) {
   return detector && Number.isFinite(endTs) ? { ...detector.finish(endTs), activityEndTs: endTs,
     stopReason, summary: detector.snapshot(), releaseDetection } : null;
@@ -154,13 +156,12 @@ export function useTindeq() {
   const recordWithBattery = useCallback((...args) => {
     const [samples, endTs, targetKg, decision] = args;
     const measurement = samples === adSamplesRef.current ? autoPullRef.current : manualPullRef.current;
-    // Starting a timed warm-up and ending it on target loss are separate
-    // decisions. Every targeted pull uses the first target crossing for its
-    // force average, even when the warm-up timer starts earlier and tolerates
-    // later dips below target.
+    // A crossing starts the average. Only a sustained acquisition qualifies
+    // a training rep. A detector's explicit null means it never acquired.
+    // Timed warm-ups and rapid pulls deliberately have no failure detector.
     const measuredDecision = measurement && targetKg > 0 ? {
       ...(decision || {}),
-      startTs: decision?.startTs ?? measurement.averageStartTs,
+      startTs: decision ? decision.startTs : measurement.averageStartTs,
       averageStartTs: measurement.averageStartTs,
       pullStartTs: measurement.pullStartTs,
     } : decision;
@@ -485,14 +486,12 @@ export function useTindeq() {
           if (wasAwaitingRelease || releaseCheckRef.current) {
             // Either way, skip the start check this packet.
           } else {
-            // Timed warm-up holds keep the generic trigger, while rapid-force
-            // pulls use their submax target to remain detectable on low-load
-            // grips where a fixed 4 kg start could exceed the prescription.
-            const thresholds = repDetectionThresholds(
-              adEndOnTargetDropRef.current || adCaptureRapidForceRef.current
-                ? targetKgRef.current
-                : null
-            );
+            // A light timed hold must start and stay active at its prescribed
+            // load. Adapt only the physical pull/release thresholds for it.
+            const target = targetKgRef.current;
+            const lightHold = target > 0 && target < GENERIC_PULL_THRESHOLDS.startKg;
+            const thresholds = adEndOnTargetDropRef.current || adCaptureRapidForceRef.current || lightHold
+              ? repDetectionThresholds(target) : GENERIC_PULL_THRESHOLDS;
             if (!(kg >= thresholds.startKg)) return;
             adReleaseKgRef.current = thresholds.releaseKg;
             adReleaseDetectorRef.current = createReleaseDetector(thresholds.releaseKg);

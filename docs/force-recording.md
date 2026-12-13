@@ -4,30 +4,43 @@ Target time determines the prescribed load. The athlete maintains that load unti
 
 ## Target-loss policy
 
-Current targeted training uses [force-loss policy 11](rep-force-loss.md): a 300 ms
-smoothed force signal, four seconds to recover from a partial drop, and a 750 ms
-steady return to clear it. A sustained hold within tolerance acquires the rep;
-exact-target spikes are not required. The tolerance remains the larger of 7% or
-1 lb, bounded at 20% for very light targets. Release confirms after one second at
-the normal low-force threshold or after a distinct unload to no more than 20% of
-the recent working force. For low-load work, that band can widen to 40% but is
-capped at 2 kg, so a clearly released device may retain residual load.
-Timed warmups and peak-test protocols retain their own existing behavior.
+The December 13, 2026 correction in [force-loss policy 13](rep-force-loss.md)
+separates two requirements for targeted sensor training. The first sample
+reaching the prescription starts the force average. The detector independently
+requires 300 ms continuously within tolerance before the effort can qualify.
+A brief spike alone cannot grant curve credit. A recording can retain a
+measured average even when the attempt qualifies only as activity.
 
-Confirmed loss freezes credited time and asks the athlete to release. Recording
-continues until release so the weaker tail remains activity and cannot become rest.
-Version-4 recording pairs capacity force with credited duration, preserves full
-activity separately, and stamps the policy on both target-loss and release endings.
-See the policy document for exact thresholds, metadata and continuity exclusions.
-Older policy versions and recorded workouts are retained without rewriting them.
+Live detection retains the 300 ms smoothed signal, four-second minimum
+pending interval, 75% time below the boundary and 750 ms steady return.
+The tolerance remains the larger of 7% or 1 lb, bounded at 20% for very light
+targets. Release confirms after one second below the normal threshold or
+after a distinct unload to at most 20% of recent working force. For low-load
+work, that band can widen to 40% up to 2 kg. [Timed warm-ups and Peak Tests](peak-test.md)
+use separate recording rules.
+
+Confirmed loss freezes credited time. Recording continues through physical
+release or a separate stop condition. Version 5 pairs average force with the
+same measured interval, preserves full activity separately and stamps the
+failure policy. The correction applies to future recordings. Older workouts
+retain their original evidence and policy.
 
 Opening overshoot, sustained overshoot, and force variation remain usable for curve fitting. The fitted observation uses actual time-weighted force over its recorded duration, never substitutes the prescription for measured force, and does not reject a valid failure because its force varies. Variability and plateau metrics are descriptive. Incomplete sensor records and interrupted efforts remain excluded. A targeted attempt that never reaches target is not valid failure evidence.
 
-“Rep interrupted” preserves activity and excludes failure learning. Disconnects, sample gaps over one second, and silent streams over 1.5 seconds invalidate the observed effort. A mechanical slip cannot always be distinguished from failure; the interruption action is available for known interruptions. Interrupted efforts cannot establish peak records.
+“Rep interrupted” preserves activity and excludes failure learning. A delayed
+delivery can recover when the device samples are continuous. Genuine gaps and
+abandoned streams invalidate failure evidence. The athlete can mark known
+slips or interruptions. An independently verified two-second window retains
+its own [quality checks](peak-test.md).
 
 ## Actual rest and recovery
 
-New records retain start/end timestamps and actual same-hand rep-end-to-next-start rest separately from prescribed rest. Unknown rest remains unknown. New nominal spring settings and prescription-only loads remain activity rather than measured capacity evidence. Manual nominal loads can anchor an explicitly estimated load recommendation (evidence weight 0.5); they cannot establish measured capacity floors or recovery calibration. Interrupted nominal rows cannot anchor. The manual-only coach keeps the last prescribed duration and labels its estimated recommendation.
+New records retain start and end timestamps. Actual rest from the end of
+one rep to the next start on that hand is separate from prescribed rest.
+Unknown rest remains unknown. Valid opening efforts with an entered load
+or accepted prescription can contribute to the curve. Their source remains
+explicit. The demonstrated-capacity floor still requires measured force.
+Interrupted efforts cannot establish capacity.
 
 Older baselines are not silently compared to the new interval basis. Where a grip spans the change, target-acquired records are expressed on the earlier whole-pull interval by adding their recorded `acquisition_s` back to the capacity duration, which retains the earlier acquisition-inclusive convention. This does not reconstruct work after a force-loss cutoff or erase differences between detector policies; the working-force average is left unchanged. The conversion runs only in that direction — rows predating the change never recorded an acquisition time, so they cannot be moved onto the newer interval. A grip recorded entirely on one basis keeps its native intervals, and a target-acquired row lacking `acquisition_s` is excluded from a spanning grip rather than compared across bases. Stored rows are never rewritten: the conversion is applied when a comparable series is read, and `force_recording.duration_s` continues to hold the native at-target interval. Because every rep stays in one series, a grip keeps its baseline, its curve and its capacity floor across the change, and nothing needs to be chained across a gap.
 
@@ -70,18 +83,15 @@ The release requirement is preserved; it is never cleared merely by time passing
 
 ### Brief signal interruptions
 
-During failure-based training, a force-stream delivery pause shows a waiting message after 1.5 seconds and
-allows up to five seconds for samples to return. A Bluetooth disconnect keeps
-an active rep through one reconnect attempt and restarts the automatic stream.
-The workout screen keeps its current detector instead of re-arming a new rep.
-Buffered samples with continuous device timestamps can finish the same valid
-rep. The grace period does not add hold time: integration still uses device
-samples, and a device-time gap greater than one second or a clock reset ends
-the observed effort as interrupted. No missing force is interpolated. Timeout
-or failed reconnect saves the observed effort once and requires release before
-another rep. This cannot retroactively recover earlier missing samples. Timed warmups retain
-the prompt 1.5-second interruption behavior so their wall-clock timer cannot
-complete a hold during this longer recovery window.
+During failure-based training a delivery pause shows a waiting message
+after 1.5 seconds. An active hold can wait up to 30 seconds for samples.
+A Bluetooth disconnect triggers bounded reconnect attempts. The detector
+can resume a continuous trace using buffered device timestamps. A clock
+reset with on-time packets is re-anchored to the prior sampling step. A
+device-time gap over one second corroborated by a delivery gap keeps the
+observed activity but invalidates failure evidence. The app never estimates
+force during missing intervals. Timed warm-ups pause promptly after 1.5
+seconds of silence because their timer uses wall time.
 
 A bounded `force_recording.transport` receipt records maximum delivery delay,
 disconnect count, and (when applicable) device gap, timeout, or failed reconnect.

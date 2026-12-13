@@ -29,3 +29,19 @@ test('rating is separate from load choice, and both the recommendation and alter
   fireEvent.change(screen.getByRole('slider',{name:/Cookedness/}),{target:{value:'0'}});
   expect(within(recommendation).getByText('20.0')).toBeInTheDocument();
 });
+
+test('cookedness and the optional adjustment reuse the fitted recommendation and tile loads', () => {
+  const coaching = jest.spyOn(require('../../../model/coaching.js'), 'coachingRecommendationContinuous');
+  const prescription = jest.spyOn(require('../../../model/prescription.js'), 'prescription');
+  const props = { history: [], grip: 'Micro', unit: 'kg', GOAL_CONFIG: goals, onApplyPlan: jest.fn() };
+  const { rerender } = render(<SessionPlanCard {...props} />);
+  const calls = () => [coaching.mock.calls.length, prescription.mock.calls.length, props.onApplyPlan.mock.calls.length];
+  const before = calls();
+  expect(before[0]).toBeGreaterThan(0);
+  expect(before[1]).toBeGreaterThan(0);
+  rerender(<SessionPlanCard {...props} cooked={3} />);
+  rerender(<SessionPlanCard {...props} cooked={8} adjustLoadForFatigue />);
+  expect(calls()).toEqual(before);
+  coaching.mockRestore();
+  prescription.mockRestore();
+});

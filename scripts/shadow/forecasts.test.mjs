@@ -56,7 +56,12 @@ test('an edited outcome, a later-rep forecast and a curve that is not ready yet'
   assert.deepEqual(result.appCurveNotReady, { needs_five_prior_days_and_curve: 2 });
 });
 
-test('the curve version comes from the build that made the forecast', () => {
+function legacy(rows) {
+  for (const r of rows) if (r.force_recording.prediction_check) delete r.force_recording.prediction_check.curve_version;
+  return rows;
+}
+
+test('legacy curve version comes from the build that made the forecast', () => {
   const show = sha => {
     if (sha.startsWith('aaaa')) return 'export const CURVE_MODEL_VERSION = 4;';
     if (sha.startsWith('bbbb')) return 'no constant yet';
@@ -65,7 +70,7 @@ test('the curve version comes from the build that made the forecast', () => {
   const version = curveVersionResolver(show);
   assert.deepEqual(['aaaa111', 'bbbb222', 'cccc333', 'local', null].map(version),
     ['v4', 'unversioned', 'unknown', 'unknown', 'unknown']);
-  const result = scoreForecasts(athlete('a', { build: 'aaaa111' }), { curveVersion: version });
+  const result = scoreForecasts(legacy(athlete('a', { build: 'aaaa111' })), { curveVersion: version });
   assert.equal(result.app.curve.v4.holds, 2);
 });
 
@@ -116,7 +121,7 @@ test('paired force and time are split by the incumbent build, including unknown 
   const early = athlete('old', {build:'bbbb111'});
   const v4 = athlete('new', {build:'aaaa111'});
   const unknown = athlete('other');
-  const score = rows => scoreForecasts(rows, {curveVersion:resolve});
+  const score = rows => scoreForecasts(legacy(rows), {curveVersion:resolve});
   const mixed = score([...early, ...v4, ...unknown]);
   const alone = score(v4);
   for (const group of ['v4','v3','unknown']) {
@@ -128,4 +133,11 @@ test('paired force and time are split by the incumbent build, including unknown 
   assert.deepEqual(mixed.timing.challenger.curve.v4, alone.timing.challenger.curve.v4);
   assert.equal(mixed.timing.challenger.loadTolerancePct,5);
   assert.equal(mixed.timing.app.loadTolerancePct,10);
+});
+
+test('new saved forecasts carry the curve version independently of git availability', () => {
+  const rows = athlete('new');
+  assert.equal(rows.at(-1).force_recording.prediction_check.curve_version, 4);
+  const result = scoreForecasts(rows, { curveVersion: () => 'unknown' });
+  assert.equal(result.app.curve.v4.holds, 2);
 });

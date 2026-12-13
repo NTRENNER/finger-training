@@ -14,6 +14,19 @@ test('14 lb target accepts a steady 13.5 lb hold without an exact-target spike',
   expect(detector.snapshot().startTs).toBe(0);
   expect(detector.finish(10000)).toMatchObject({endTs:10000,targetAcquired:true,reason:'release'});
 });
+test('an explicit failed acquisition cannot be overruled by a copied averaging timestamp', () => {
+  const samples = trace(3, t => t < 0.05 ? 20.2 : 15);
+  const { detector } = run(samples, 20);
+  const decision = { ...detector.finish(3000), averageStartTs: 0, pullStartTs: 0,
+    startTs: 0, stopReason: 'release', summary: detector.snapshot() };
+  expect(decision.targetAcquired).toBe(false);
+  expect(recordCapacityForce(samples, 3000, 20, decision)).toMatchObject({
+    failureValid: false, endReason: 'target_not_reached',
+    forceRecording: { capacity_eligible: false, sustained_acquisition_s: null,
+      credited_end_at_ms: null, recording_stop_reason: 'release', activity: { duration_s: 3 } },
+  });
+});
+
 test('14 lb target settling at 12.5 confirms a loss at its smoothed onset', () => {
   const { result } = run(trace(12, t => (t < 5 ? 13.5 : 12.5) * lb), 14 * lb);
   expect(result).toMatchObject({targetAcquired:true,reason:'sustained_force_loss'});
@@ -80,7 +93,7 @@ test('release stops at physical release, excluding its confirmation delay', () =
   const decision = {...detector.finish(5000),activityEndTs:5000,stopReason:'release',summary:detector.snapshot()};
   expect(decision).toMatchObject({endTs:5000,reason:'release'});
   expect(recordCapacityForce(samples, decision.endTs, 25, decision)).toMatchObject({actualTime:5,avgForce:25,
-    forceRecording:{failure_policy:{version:12},recording_stop_reason:'release',capacity_end_reason:'release'}});
+    forceRecording:{failure_policy:{version:13},recording_stop_reason:'release',capacity_end_reason:'release'}});
 });
 test('sag tail is physical activity but not credited hold time or rest', () => {
   const samples = trace(12, t => t < 5 ? 25 : t < 11 ? 20 : 0);
@@ -224,6 +237,6 @@ test('a loss that is mostly below the boundary still confirms at the deadline', 
 // Policy v11 confirmed the same settling trace: the change is the sustained
 // fraction, not the boundary or the windows.
 test('only the sustained fraction separates settling from failure', () => {
-  expect(TARGET_FAILURE_POLICY).toMatchObject({ version: 12, sustained_fraction: 0.75,
+  expect(TARGET_FAILURE_POLICY).toMatchObject({ version: 13, sustained_fraction: 0.75,
     confirmation_ms: 4000, recovery_ms: 750, below_target_fraction: 0.93 });
 });

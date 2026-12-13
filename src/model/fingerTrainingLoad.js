@@ -1,4 +1,5 @@
 import { weekKey } from "../lib/climbing-grades.js";
+import { trainingWorkOf } from "../lib/trainingPattern.js";
 import { effectiveLoad } from "./load.js";
 import { isPeakMeasurement } from "./peakTest.js";
 
@@ -14,9 +15,23 @@ function protocolId(rep) {
   return rep?.force_recording?.session_protocol?.id || null;
 }
 
+export function fingerRepWork(rep) {
+  if (!rep?.date || isPeakMeasurement(rep) || EXCLUDED_PROTOCOLS.has(protocolId(rep))) return null;
+  if (rep.force_recording?.redo_attempts?.length) {
+    // The parent activity can already contain all attempts. Follow Training
+    // Pattern's per-attempt accounting, including any time with unknown load.
+    const work = trainingWorkOf(rep);
+    return work.workSeconds > 0
+      ? { tutS: work.workSeconds, volumeKgS: work.measuredKgS + work.estimatedKgS }
+      : null;
+  }
+  const tutS = Number(rep.actual_time_s);
+  const load = effectiveLoad(rep);
+  return Number.isFinite(tutS) && tutS > 0 && load > 0 ? { tutS, volumeKgS: load * tutS } : null;
+}
+
 export function isFingerTrainingLoadRep(rep) {
-  if (!rep?.date || isPeakMeasurement(rep) || EXCLUDED_PROTOCOLS.has(protocolId(rep))) return false;
-  return Number(rep.actual_time_s) > 0 && effectiveLoad(rep) > 0;
+  return fingerRepWork(rep) !== null;
 }
 
 export function buildFingerTrainingLoad(history = [], {
@@ -26,10 +41,12 @@ export function buildFingerTrainingLoad(history = [], {
   throughDate = null,
 } = {}) {
   const gripSet = new Set((grips || []).filter(Boolean));
-  const scoped = (history || []).filter(rep =>
-    isFingerTrainingLoadRep(rep)
-    && (!gripSet.size || gripSet.has(rep.grip))
-    && (hand === "pooled" || rep.hand === hand));
+  const scoped = [];
+  for (const rep of history || []) {
+    if (!rep || (gripSet.size && !gripSet.has(rep.grip)) || (hand !== "pooled" && rep.hand !== hand)) continue;
+    const work = fingerRepWork(rep);
+    if (work) scoped.push({ ...work, date: rep.date, sessionId: rep.session_id || rep.sessionId });
+  }
 
   if (!scoped.length) return null;
 
@@ -51,10 +68,9 @@ export function buildFingerTrainingLoad(history = [], {
   for (const rep of eligible) {
     const row = byWeek.get(weekKey(rep.date));
     if (!row) continue;
-    const seconds = Number(rep.actual_time_s);
-    row.tutS += seconds;
-    row.volumeKgS += effectiveLoad(rep) * seconds;
-    row.sessions.add(rep.session_id || rep.sessionId || `${rep.date}|legacy`);
+    row.tutS += rep.tutS;
+    row.volumeKgS += rep.volumeKgS;
+    row.sessions.add(rep.sessionId || `${rep.date}|legacy`);
   }
 
   const normalized = rows.map(row => ({

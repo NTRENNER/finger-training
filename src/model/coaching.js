@@ -1,9 +1,8 @@
 import { firstTrainingSessionRows } from './firstSessionEvidence.js';
 import { isValidPeakMeasurement } from './peakTest.js';
-import { nominalPrescription } from "./prescription.js";
 import { effectiveSessionCount } from "./sessionConfidence.js";
 import { compareSessionOrder } from "./sessionOrder.js";
-import { isCapacityEvidenceRep, isNominalPrescriptionRep } from "./forceRecording.js";
+import { isCapacityEvidenceRep } from "./forceRecording.js";
 // ─────────────────────────────────────────────────────────────
 // COACHING RECOMMENDATION ENGINE  (continuous coverage + model-gap)
 // ─────────────────────────────────────────────────────────────
@@ -56,7 +55,7 @@ import {
 } from "./threeExp.js";
 import {
   effectiveLoad, freshLoadFor, buildFreshLoadMap,
-  prescription, bestAvailablePeakMeasurement,
+  prescription, plannedLoadBounds, limitPlannedLoad,
 } from "./prescription.js";
 import { freshFitReps, isOpenerRep, isSeedArtifactRep, isMeasuredLoadRep } from "./load.js";
 import { TAIL_B_PRIOR } from "./enduranceTail.js";
@@ -198,7 +197,8 @@ export const CONFIDENCE_K = 1.5;
 // Stored with every session decision (docs/model-roadmap.md).
 // 2 (2026-12-10): typed-in and planned loads count as coverage; a hand with
 // no measured force on the grip skips the cold-start Peak Test.
-export const RECOMMENDER_VERSION = 2;
+// 3 (2026-12-13): require eligible manual evidence and honor all load ceilings.
+export const RECOMMENDER_VERSION = 3;
 
 // RECOVERY-COST WEIGHT (June 2026). The stated training goal is curve
 // lift per unit of CALENDAR time, but the bare score treats a session
@@ -591,22 +591,9 @@ export function coachingRecommendationContinuous(history, grip, opts = {}) {
   history = history.filter(r => r?.date && r.date <= asOf);
   const eligibleHistory = firstTrainingSessionRows(history);
   const gripHistory = eligibleHistory.filter(r => isCapacityEvidenceRep(r) && r?.grip === grip);
-  if (gripHistory.length === 0) {
-    const todayDate = today instanceof Date ? ymdLocal(today) : (today || ymdLocal());
-    const manual = history.filter(r => isNominalPrescriptionRep(r) && r.grip === grip && r.date <= todayDate)
-      .sort(compareSessionOrder).at(-1);
-    if (!manual) return null;
-    const recordedT = Number(manual.target_duration) || Number(manual.actual_time_s);
-    const T = recordedT < MAX_STRENGTH_MAX ? MAX_TEST_TARGET_S : recordedT;
-    const loadByHand = {};
-    for (const hand of ['L','R']) {
-      const p = nominalPrescription(history.filter(r => r.date <= todayDate), hand, grip, T);
-      if (p) loadByHand[hand] = p.value;
-    }
-    return {T, peakTest: T < MAX_STRENGTH_MAX, hand:manual.hand, zone:zoneOf(T), loadKg:loadByHand[manual.hand], loadByHand,
-      source:'manual-load-estimate', evidenceLabel:'Estimated from your recorded manual load',
-      confidence:0.25, effN:0, overloadFactor:1, coldStart:false};
-  }
+  // Eligible manual openers are already in gripHistory. Searching raw
+  // history again here would re-admit later or unorderable sessions.
+  if (gripHistory.length === 0) return null;
   const stalenessMap = getZoneStaleness(gripHistory, today);
 
   // Cold start uses the exact fresh, de-duplicated fit basis. Later
@@ -958,39 +945,39 @@ export function coachingRecommendationContinuous(history, grip, opts = {}) {
   const oFactor = overload ? overloadFactor(best.T) : 1;
   best.overloadFactor = oFactor;
 
-  // After overload, never exceed the larger valid instantaneous peak or
-  // demonstrated two-second force. The base prescription separately applies
-  // the 0.95 instantaneous allowance, without discounting two-second records.
-  const capPeak = (hand, v) => {
-    if (v == null) return v;
-    const peak = bestAvailablePeakMeasurement(history, hand, grip)?.kg ?? null;
-    return peak != null && v > peak ? peak : v;
-  };
-
+  // A probe or overload can replace an already-bounded estimate. Recheck
+  // the proposed load against the same ceilings, including the allowance on
+  // an instantaneous peak and the duration-specific endurance limit.
   const headPres = prescription(history, best.hand, grip, best.T, presOpts);
   const headProbe = coldStartStage === "lower"
     ? coldStartLongProbeLoad(upperEvidence, best.hand, best.T)
     : null;
-  const headBase = headProbe?.value
-    ?? (headPres ? headPres.value : predForceThreeExp(handFits[best.hand].amps, best.T));
-  best.loadKg = capPeak(best.hand, headBase != null ? headBase * oFactor : headBase);
+  // A fit used to rank durations is not an independent load prescription.
+  const headBase = headProbe?.value ?? headPres?.value ?? null;
+  const headBounds = headPres ?? plannedLoadBounds(history, best.hand, grip, best.T);
+  const proposed = headBase > 0 ? headBase * oFactor : null;
+  best.loadKg = limitPlannedLoad(proposed, headBounds);
   best.loadBeforeOverload = headBase;
   best.scale = headProbe?.fraction ?? (headPres ? headPres.scale : 1.0);
   best.anchor = headProbe?.anchor ?? (headPres ? headPres.anchor : null);
   best.source = headProbe ? "cold-start-long-probe" : headPres?.source;
-  best.peakCapped = !headProbe && (
-    headPres?.peakCapped === true
-    || (headBase != null && best.loadKg != null && best.loadKg < headBase * oFactor)
-  );
+  best.peakCapped = (!headProbe && headPres?.peakCapped === true)
+    || (headBounds.peakCapKg != null && proposed > headBounds.peakCapKg);
 
   const loadByHand = {};
   for (const hand of Object.keys(handFits)) {
+    if (hand === best.hand) {
+      loadByHand[hand] = best.loadKg;
+      continue;
+    }
     const p = prescription(history, hand, grip, best.T, presOpts);
     const probe = coldStartStage === "lower"
       ? coldStartLongProbeLoad(upperEvidence, hand, best.T)
       : null;
     const base = probe?.value ?? p?.value;
-    loadByHand[hand] = base > 0 ? capPeak(hand, base * oFactor) : null;
+    loadByHand[hand] = base > 0
+      ? limitPlannedLoad(base * oFactor, p ?? plannedLoadBounds(history, hand, grip, best.T))
+      : null;
   }
   best.loadByHand = loadByHand;
 

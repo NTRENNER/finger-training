@@ -1,3 +1,4 @@
+import { matchesCurveInterval, usableCalibratedCurve } from './comparisonBasis.js';
 import { isManualHistoryEntry } from './historyEntry.js';
 import { fitContextualTrend } from './contextualTrendFit.js';
 import { trainingDayContext, ANALYSIS_ORDER_RULE } from './trainingDayContext.js';
@@ -12,27 +13,9 @@ const dayMs = 86400000;
 const mean = values => values.reduce((a,b)=>a+b,0)/values.length;
 const nextDate = date => new Date(Date.parse(date)+dayMs).toISOString().slice(0,10);
 const positive = value => Number.isFinite(Number(value)) && Number(value) > 0;
-const optionalNumber = value => value != null && Number.isFinite(Number(value)) ? Number(value) : null;
-
-function usableCalibratedCurve(model) {
-  if (!model || (model.status && model.status !== 'ready')
-    || !Array.isArray(model.amps) || model.amps.length !== 3
-    || !model.amps.every(value => Number.isFinite(Number(value)) && Number(value) >= 0)
-    || !positive(model.scale)) return null;
-  const taus = Array.isArray(model.taus) && model.taus.length === 3
-    && model.taus.every(positive) ? model.taus.map(Number) : THREE_EXP_TAUS;
-  return { ...model, amps:model.amps.map(Number), scale:Number(model.scale), taus,
-    min_duration_s:optionalNumber(model.min_duration_s), max_duration_s:optionalNumber(model.max_duration_s) };
-}
 
 function savedCalibratedCurve(rep) {
   return usableCalibratedCurve(rep.force_recording?.prediction_check?.models?.current);
-}
-
-function comparisonBasis(rep) {
-  return rep.force_recording?.basis === 'target_acquired'
-    && rep.force_recording?.interval_basis_applied !== 'legacy_elapsed'
-    ? 'target_acquired' : 'legacy_elapsed';
 }
 
 // The workout plan is the athlete-facing expectation. The raw anchored curve
@@ -99,14 +82,14 @@ export function buildPerformanceTrends(history, grips, hand = 'pooled', {model =
     const saved = savedCalibratedCurve(rep);
     const curve = saved || reconstructedCurve(rep.grip,rep.hand,rep.date,
       Number(rep.target_duration)>0?Number(rep.target_duration):rep.actual_time_s);
-    if (!curve || (curve.duration_basis && curve.duration_basis!==comparisonBasis(rep))) return null;
+    if (!curve || !matchesCurveInterval(rep, curve)) return null;
     const rawExpectedForce = predForceThreeExp(curve.amps,rep.actual_time_s,curve.taus)*curve.scale;
     const workoutAnchor = workoutExpectationAnchor(rep, curve);
     const expectedForce = rawExpectedForce * (workoutAnchor?.scale ?? 1);
     if (!positive(expectedForce)) return null;
     const minDuration = Number.isFinite(curve.min_duration_s)?curve.min_duration_s:null;
     const maxDuration = Number.isFinite(curve.max_duration_s)?curve.max_duration_s:null;
-    return {expectedForce,expectationSource:saved?'frozen':'reconstructed',calibrationSource:curve.source||null,
+    return {expectedForce,rawExpectedForce,expectationSource:saved?'frozen':'reconstructed',calibrationSource:curve.source||null,
       calibrationScale:curve.scale,
       expectationBasis:workoutAnchor?'workout_plan':'calibrated_curve',
       plannedLoad:workoutAnchor?.load??null,plannedDuration:workoutAnchor?.duration??null,

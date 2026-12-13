@@ -1,5 +1,10 @@
 # Offline duration study 1
 
+The [current-curve checkpoint](prediction-review.md#december-13-2026--current-curve-checkpoint)
+and offline forecast report share the opening-session rules. Use explicit
+forecast or decision stamps first. Only the offline report can look up an
+unstamped historical build. Keep unresolved and conflicting versions separate.
+
 This protocol is exploratory. It has no browser import, database connection, training effect or influence on the frozen pilot. Use recorded local dates, separate accounts before fitting and give each athlete-day equal weight. Historical exports can contain edits and incomplete early histories. A first recorded day may be well into training. Never count replay toward prospective confirmation.
 
 ## Hypotheses and rejection rules, set before scoring

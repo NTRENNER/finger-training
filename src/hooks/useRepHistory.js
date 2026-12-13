@@ -31,10 +31,12 @@ import { persistHistory } from '../lib/historyPersistence.js';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { uuid as genRepId } from "../util.js";
+import { useLocalDay } from "./useLocalDay.js";
 import { supabase } from "../lib/supabase.js";
 import {
   loadLS, saveLS,
-  LS_HISTORY_KEY, LS_REP_DELETED_KEY,
+  LS_HISTORY_KEY, LS_REP_DELETED_KEY, LS_REP_SLOT_DELETE_QUEUE_KEY, LS_REP_DELETED_SLOTS_KEY,
 } from "../lib/storage.js";
 import {
   pushRep, fetchReps, enqueueReps, flushQueue,
@@ -70,15 +72,6 @@ export const RESYNC_AFTER_LOCAL_CHANGE_MS = 1500;
 const compositeKey = (r) =>
   `${r.session_id || r.date}|${r.set_num}|${r.rep_num}|${r.hand}`;
 
-// Client-side UUID. Browsers have crypto.randomUUID; we fall back to
-// a timestamped random string for environments where it isn't
-// available (very old Safari, some test envs). Reps need a stable id
-// from creation time so cloud upsert(onConflict: "id") deduplicates.
-const genRepId = () => {
-  try { return crypto.randomUUID(); }
-  catch { return `rep_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`; }
-};
-
 // Append rep ids to the tombstone list (LS_REP_DELETED_KEY). The
 // reconcile pass reads this list to avoid re-uploading deleted reps
 // — see the comment on LS_REP_DELETED_KEY in src/lib/storage.js.
@@ -86,13 +79,34 @@ const genRepId = () => {
 // they have no cloud presence to defend against, so it's fine.
 function addRepTombstones(ids) {
   const fresh = (ids || []).filter(Boolean);
-  if (fresh.length === 0) return;
+  if (fresh.length === 0) return true;
   const existing = new Set(loadLS(LS_REP_DELETED_KEY) || []);
   let changed = false;
   for (const id of fresh) {
     if (!existing.has(id)) { existing.add(id); changed = true; }
   }
-  if (changed) saveLS(LS_REP_DELETED_KEY, [...existing]);
+  return !changed || saveLS(LS_REP_DELETED_KEY, [...existing]);
+}
+
+// Store full replacements before retiring the source ids or contacting
+// the cloud. Replace any waiting insert for an old slot in the same write.
+// If storage fills up, leave the originals in History and skip cloud deletes.
+function stageHandMoves(moves, pending, pendingSlots, next) {
+  const vacated = [...moves.keys()];
+  const oldSlots = new Set(vacated.map(repSlotKey));
+  const queued = pending.filter(r => !oldSlots.has(repSlotKey(r)));
+  const previousIds = loadLS(LS_REP_DELETED_KEY) || [];
+  if (!saveLS(LS_QUEUE_KEY, [...queued, ...moves.values()])) return 'failed';
+  if (enqueueRepSlotDeletions(vacated)) {
+    if (addRepTombstones(vacated.map(r => r.id))) {
+      const { status } = persistHistory(next);
+      if (status !== 'failed') return status;
+      saveLS(LS_REP_DELETED_KEY, previousIds);
+    }
+    saveLS(LS_REP_SLOT_DELETE_QUEUE_KEY, pendingSlots);
+  }
+  saveLS(LS_QUEUE_KEY, pending);
+  return 'failed';
 }
 
 export function useRepHistory({
@@ -100,20 +114,36 @@ export function useRepHistory({
   dailyState = null,
   syncSignal = 0,
 }) {
-  const [history, setHistory] = useState(() => loadLS(LS_HISTORY_KEY) || []);
+  const [history, renderHistory] = useState(() => loadLS(LS_HISTORY_KEY) || []);
   const [persistenceStatus, setPersistenceStatus] = useState('saved');
+  // React can batch several edits into one render. Reserve their new slots
+  // and persist the complete result synchronously, before awaiting any IO.
+  const latestHistory = useRef(history);
   const retryPersistence = useCallback(() => {
-    setPersistenceStatus(persistHistory(history).status);
-  }, [history]);
-  useEffect(() => { retryPersistence(); }, [retryPersistence]);
+    setPersistenceStatus(persistHistory(latestHistory.current).status);
+  }, []);
+  const setHistory = useCallback((change, stagedStatus) => {
+    const next = typeof change === 'function' ? change(latestHistory.current) : change;
+    if (next === latestHistory.current) return;
+    latestHistory.current = next;
+    setPersistenceStatus(stagedStatus || persistHistory(next).status);
+    renderHistory(next);
+  }, []);
 
   // Potentiation speed rides the same offline-first rep transport, but it
   // is a warm-up measurement, not training. Every model input below and
   // the returned `history` are training-only; the stored array keeps both
   // for persistence, sync and backups.
-  const trainingHistory = useMemo(
+  const editableHistory = useMemo(
     () => history.filter(rep => !isPotentiationMeasurement(rep)),
     [history]
+  );
+  // Future entries remain visible for correction and round-trip through
+  // sync and backups, but cannot count as evidence before their local date.
+  const localDay = useLocalDay();
+  const trainingHistory = useMemo(
+    () => editableHistory.filter(rep => !rep.date || rep.date <= localDay),
+    [editableHistory, localDay]
   );
   const potentiationHistory = useMemo(
     () => history.filter(isPotentiationMeasurement),
@@ -151,6 +181,7 @@ export function useRepHistory({
   const freshMapFp = useMemo(() => {
     return trainingHistory.map(r => [
       r.id,
+      r.session_id, r.session_started_at, // session order can change without a load or date edit
       r.date,
       r.hand,
       r.grip,
@@ -211,8 +242,10 @@ export function useRepHistory({
     });
   }, [freshMapFp, personalRecoveryTaus, dailyStateFp]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Match Setup. A first session with only optional sets remaining still
+  // establishes order. buildThreeExpPriors selects openers after that.
   const threeExpPriors = useMemo(
-    () => buildThreeExpPriors(firstSetHistory),
+    () => buildThreeExpPriors(trainingHistory),
     [freshMapFp] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
@@ -272,7 +305,7 @@ export function useRepHistory({
     })();
     return () => { cancelled = true; };
 
-  }, [user, syncSignal]);
+  }, [user, syncSignal, setHistory]);
 
   // True once the full reconcile below has landed (or immediately
   // when signed out — local is the authority then). Consumed by
@@ -498,7 +531,7 @@ export function useRepHistory({
     }
 
     return false;
-  }, []);
+  }, [setHistory]);
 
   useEffect(() => {
     refreshHistory().catch(error => console.warn("Rep sync:", error?.message));
@@ -553,27 +586,75 @@ export function useRepHistory({
         });
       });
     }
-  }, [user, cancelRefresh]);
+  }, [user, cancelRefresh, setHistory]);
 
-  const updateSession = useCallback(async (sessionKey, updates) => {
+  // The hand is part of a cloud slot's identity. Rep and session edits
+  // must both reinsert on a new id and retire the old id AND slot. Reserve
+  // the entire batch in rep order, even if History is newest-first.
+  const editHistory = useCallback(async ({ rep, sessionKey }, updates) => {
+    const current = latestHistory.current;
+    const selected = current.filter(r => rep
+      ? repMatchKey(r) === repMatchKey(rep)
+      : (r.session_id || r.date) === sessionKey && !isPotentiationMeasurement(r));
+    if (!selected.length) return;
+    const { hand, ...fields } = updates;
+    const changing = selected.filter(r => (hand === "L" || hand === "R") && r.hand !== hand);
+    const moves = new Map();
+    const pending = changing.length ? loadLS(LS_QUEUE_KEY) || [] : [];
+    const pendingSlots = changing.length ? pendingRepSlotDeletions() : [];
+    if (changing.length) {
+      const known = loadLS(LS_REP_DELETED_SLOTS_KEY) || [];
+      const reserved = [...current, ...pending];
+      changing.sort((a, b) => a.set_num - b.set_num || a.rep_num - b.rep_num);
+      for (const source of changing) {
+        const slot = { ...source, ...fields, hand, set_num: Number(source.set_num || 1) };
+        // Bulk correction retains gaps in the original sequence. A later
+        // hold must not become a fresh opener because an earlier one vanished.
+        const { repNum } = nextRepInSet(reserved, slot, known, pendingSlots, rep ? 1 : source.rep_num);
+        const moved = { ...slot, id: genRepId(), rep_num: repNum };
+        moves.set(source, moved);
+        reserved.push(moved);
+      }
+    }
+    const targets = new Set(selected);
+    const next = current.map(r => targets.has(r) ? moves.get(r) || { ...r, ...fields } : r);
+    const stagedStatus = moves.size ? stageHandMoves(moves, pending, pendingSlots, next) : null;
+    if (stagedStatus === 'failed') {
+      setPersistenceStatus(stagedStatus);
+      return;
+    }
+
+    // Unmoved rows can be patched in place. Keep their exact ids so a
+    // partial session upload cannot acknowledge a still-missing insert.
+    const unchanged = selected.filter(r => !moves.has(r));
+    if (unchanged.length && Object.keys(fields).length) {
+      if (rep) {
+        if (rep.id) enqueueRepUpdate({ kind: "rep", id: rep.id, updates: fields });
+      } else {
+        const ids = unchanged.map(r => r.id).filter(Boolean);
+        enqueueRepUpdate({ kind: "session", sessionKey, ids: ids.length ? ids : undefined, updates: fields });
+      }
+    }
     cancelRefresh();
-    // updates: { hand?, grip?, target_duration? }
-    setHistory(h => h.map(r =>
-      (r.session_id || r.date) === sessionKey ? { ...r, ...updates } : r
-    ));
-    // WRITE-AHEAD queue — see updateRep for the full rationale. The
-    // entry lands in LS before any network IO, so an app close mid-
-    // flight can't lose the edit; flushUpdateQueue removes it only on
-    // confirmed success.
-    enqueueRepUpdate({ kind: "session", sessionKey, updates });
-    if (user) await flushUpdateQueue();
-  }, [user, cancelRefresh]);
+    setHistory(next, stagedStatus);
+    if (!user) return;
+    if (changing.length) {
+      const ids = changing.map(r => r.id).filter(Boolean);
+      await Promise.all([flushQueue(), pushRepTombstones(ids), deleteRepsByIds(ids), flushRepSlotDeletions()]);
+    }
+    await flushUpdateQueue();
+  }, [user, cancelRefresh, setHistory]);
+
+  const updateSession = useCallback((sessionKey, updates) =>
+    editHistory({ sessionKey }, updates), [editHistory]);
+  const updateRep = useCallback((rep, updates) =>
+    editHistory({ rep }, updates), [editHistory]);
 
   // Retrospective ratings are diary edits, not new load adjustments. Preserve
   // each rep's existing interpretation (including legacy estimates) atomically.
   const updateSessionCooked = useCallback(async (sessionKey, cooked) => {
     cancelRefresh();
-    const updatesByKey = new Map(history
+    const updatesByKey = new Map(latestHistory.current
       .filter(r => (r.session_id || r.date) === sessionKey)
       .map(r => [repMatchKey(r), { rep: r, updates: sessionRatingUpdates(r, cooked) }]));
     // Queue each rep's snapshot with its rating so offline replay cannot apply
@@ -586,7 +667,7 @@ export function useRepHistory({
       return edit ? { ...r, ...edit.updates } : r;
     }));
     if (user) await flushUpdateQueue();
-  }, [history, user, cancelRefresh]);
+  }, [user, cancelRefresh, setHistory]);
 
   const deleteRep = useCallback(async (rep) => {
     cancelRefresh();
@@ -606,62 +687,13 @@ export function useRepHistory({
       }
       await flushRepSlotDeletions();
     }
-  }, [user, cancelRefresh]);
-
-  const updateRep = useCallback(async (rep, updates) => {
-    cancelRefresh();
-    // HAND CHANGE = IDENTITY MOVE (2026-07 fix). `hand` is part of a
-    // rep's cloud identity — the reps table's slot/conflict key is
-    // (session_id, set_num, rep_num, hand), and the tombstone system
-    // keys on it. An in-place id-based update (below) changes the row
-    // but leaves the OLD-hand slot un-tombstoned, so a reconcile / stale
-    // offline cache / other device can re-insert the pre-edit-hand row
-    // — the "R reps changed back to L" bug (documented 2026-06-12; the
-    // write-ahead queue reduced but didn't close it). Model a hand
-    // change as delete-old + insert-new instead: deleteRep tombstones
-    // the vacated id AND slot, addReps re-inserts at the new slot with a
-    // fresh id, reusing the machinery that already handles identity
-    // moves and is immune to resurrection. The moved rep takes the next
-    // free rep_num on the TARGET hand so it can't collide with an
-    // existing rep there (hand+rep_num is unique). Non-hand edits
-    // (load / time / rest) keep the cheap in-place path.
-    const movingHand =
-      (updates.hand === "L" || updates.hand === "R") && updates.hand !== rep.hand;
-    if (movingHand) {
-      const setNum = Number(rep.set_num || 1);
-      const { repNum } = nextRepInSet(history, { ...rep, set_num: setNum, hand: updates.hand });
-      const moved = { ...rep, ...updates, id: genRepId(), set_num: setNum, rep_num: repNum };
-      await deleteRep(rep);   // id + slot tombstone the vacated (…, old hand)
-      addReps([moved]);       // fresh id + slot at (…, new hand)
-      return;
-    }
-
-    const k = repMatchKey(rep);
-    setHistory(h => h.map(r => repMatchKey(r) === k ? { ...r, ...updates } : r));
-    // WRITE-AHEAD queue (June 2026): enqueue BEFORE the network
-    // attempt, not only after a failure. The old shape (await update →
-    // enqueue on error) had a silent loss mode on phones: close the
-    // app while the write is in flight and neither the success nor
-    // the error path ever runs — the edit isn't queued, and the next
-    // reconcile reverts it to the cloud copy (this is how manually
-    // R-labeled reps "changed back" to L on 2026-06-12).
-    // flushUpdateQueue pushes the entry and removes it only when
-    // Supabase confirms; until then applyPendingUpdates keeps the
-    // local view correct across reconciles, and signed-out edits just
-    // sit in the queue for the next sign-in.
-    if (rep.id) {
-      enqueueRepUpdate({ kind: "rep", id: rep.id, updates });
-      if (user) await flushUpdateQueue();
-    }
-  }, [user, history, deleteRep, addReps, cancelRefresh]);
+  }, [user, cancelRefresh, setHistory]);
 
   const deleteSession = useCallback(async (sessionKey) => {
     cancelRefresh();
     // Capture removed reps outside setHistory so we can push their
     // ids AND workout-slot tuples to the cloud tombstone tables.
-    // (setHistory's updater is called inside React's commit phase;
-    // we don't want to do network work from there.)
-    const removedReps = (history || [])
+    const removedReps = latestHistory.current
       .filter(r => (r.session_id || r.date) === sessionKey);
     const removedIds = removedReps.map(r => r.id).filter(Boolean);
     enqueueRepSlotDeletions(removedReps);
@@ -676,7 +708,7 @@ export function useRepHistory({
       if (removedIds.length > 0)   pushRepTombstones(removedIds).catch(() => {});
       await flushRepSlotDeletions();
     }
-  }, [user, history, cancelRefresh]);
+  }, [user, cancelRefresh, setHistory]);
 
   // Bulk import helper. Cloud refresh goes through refreshHistory so it
   // always reconciles tombstones and pending local work.
@@ -685,10 +717,11 @@ export function useRepHistory({
       cancelRefresh();
       setHistory(reps);
     }
-  }, [cancelRefresh]);
+  }, [cancelRefresh, setHistory]);
 
   return {
     history: trainingHistory,
+    editableHistory,
     potentiationHistory,
     allHistory: history,
     historySynced,

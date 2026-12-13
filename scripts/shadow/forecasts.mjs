@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { summarizePredictions, PREDICTION_EXPERIMENT } from '../../src/model/predictionTracking.js';
 import { ADAPTIVE_PREDICTION_EXPERIMENT } from '../../src/model/adaptivePrediction.js';
+import { forecastCurveVersion, forecastExclusion } from '../../src/model/forecastEligibility.js';
 import { firstSessionEvidence } from '../../src/model/firstSessionEvidence.js';
 import { isPotentiationMeasurement } from '../../src/model/potentiationRfd.js';
 import { ZONE_KEYS } from '../../src/model/zones.js';
@@ -27,7 +28,7 @@ function openerForecastsOnly(r) {
   return { ...r, force_recording: recording };
 }
 
-// Forecasts record the build, not the curve version, so read the version from git.
+// Legacy forecasts may record only the build. Resolve these from git where possible.
 // Builds older than the version constant are unversioned. Anything unreadable is unknown.
 export function curveVersionResolver(show = sha => execFileSync('git', ['show', `${sha}:src/model/threeExp.js`],
   { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) {
@@ -54,17 +55,6 @@ function timingStats(rows, arms) {
 
 function breakdown(rows, arms, field, labels, stats = forceStats) {
   return Object.fromEntries(labels.map(k => [k, stats(rows.filter(r => r[field] === k), arms)]));
-}
-
-// Determine freshness on all work before considering saved checks or outcome
-// quality. An interrupted or unforecasted session still affects the next one.
-function freshness(r, order) {
-  if (r.rep_num !== 1 || r.set_num !== 1) return 'not_opener';
-  const status = order(r);
-  if (status === 'later_session') return 'later_session';
-  if (status === 'unknown') return 'session_order_unknown';
-  if (status === 'peak_measurement' || !(r.target_duration >= 12)) return 'nonstandard_target';
-  return null;
 }
 
 const APP = ['app'], BOTH = ['app', 'challenger', 'established'];
@@ -112,8 +102,8 @@ export function scoreForecasts(rows, { curveVersion = curveVersionResolver() } =
     const label = r => ({ athlete, date: r.date, hand: r.hand,
       grip: GRIPS.includes(r.grip) ? r.grip : 'other', // Unrecognized names may identify someone.
       planned: r.domain, priorDays: r.priorDaysBand,
-      curve: curveVersion(byId.get(r.id).force_recording[KEY].build),
-      excluded: freshness(byId.get(r.id), order) });
+      curve: forecastCurveVersion(byId.get(r.id), curveVersion),
+      excluded: forecastExclusion(byId.get(r.id), order) });
     for (const r of summary.observations.force) {
       const meta = label(r);
       // Count each primary exclusion only once, even if it also had a time forecast.

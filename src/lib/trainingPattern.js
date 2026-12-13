@@ -20,22 +20,18 @@ const protocolOf = row => {
   return f?.workout_plan || f?.decision ? 'Standard' : 'Unspecified';
 };
 
-function workOf(row) {
+export function trainingWorkOf(row) {
   const out = { attempts: 0, workSeconds: 0, measuredKgS: 0, estimatedKgS: 0, unknownLoadSeconds: 0, uncertain: false };
-  const attempts = recordedRedoAttempts(row);
-  for (const [i, attempt] of attempts.entries()) {
+  for (const attempt of recordedRedoAttempts(row)) {
     const f = attempt.forceRecording || {}, a = f.activity;
     const seconds = positive(a?.duration_s) || positive(attempt.actualTime);
     if (!seconds) continue;
     out.attempts++; out.workSeconds += seconds;
     const impulse = a?.impulse_kg_s ?? f.impulse_kg_s;
     const measured = sane(a?.avg_force_kg) ?? sane(attempt.avgForce);
-    // Prior manual attempts may lack saved load: keep that exposure unknown.
-    // A typed-in load counts as held; a rep saved at the planned load with
-    // nothing typed counts at that load (2026-12-10).
-    const manual = i === attempts.length - 1
-      ? sane(row.manual_load_kg) ?? (row.load_provenance === 'prescription_only' ? sane(row.prescribed_load_kg) : null)
-      : null;
+    // Older attempts without their own setting keep their time only.
+    const manual = sane(attempt.manualLoadKg)
+      ?? (attempt.loadProvenance === 'prescription_only' ? sane(attempt.prescribedLoadKg) : null);
     if (Number.isFinite(impulse) && impulse >= 0) out.measuredKgS += impulse;
     else if (measured != null) out.measuredKgS += measured * seconds;
     else if (manual != null) out.estimatedKgS += manual * seconds;
@@ -79,7 +75,7 @@ export function buildTrainingPattern(history = [], activities = [], { start, end
   for (const row of rows) {
     if (row.id && seen.has(row.id)) continue;
     if (row.id) seen.add(row.id);
-    const work = workOf(row);
+    const work = trainingWorkOf(row);
     if (!work.workSeconds) continue;
     const grip = row.grip || 'Unknown grip';
     const timestamp = sessionStart(row), linked = identitiesByStart.get(JSON.stringify([grip, timestamp]));

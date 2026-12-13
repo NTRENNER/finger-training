@@ -1,5 +1,9 @@
 # Training principles
 
+Use the [governing principles](training-philosophy.md#governing-principles)
+when choosing evidence, naming a comparison and testing agreement between
+screens. Keep the original observation available when a comparison is uncertain.
+
 Remember demonstrated progress, require evidence to escalate, and avoid
 interpreting every difficult session as lost ability.
 

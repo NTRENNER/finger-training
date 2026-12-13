@@ -1,3 +1,5 @@
+import { peakMeasurementRecord } from '../../model/peakTest.js';
+import { today } from '../../util.js';
 import { recordForce } from '../../model/forceRecording.js';
 import { sustainedMaxKg } from '../../model/sustainedMax.js';
 // Regression: the live weight-override box (non-Tindeq) must persist to the
@@ -7,10 +9,10 @@ import { renderHook, act } from "@testing-library/react";
 import { useSessionRunner } from "../useSessionRunner.js";
 import { effectiveLoad } from "../../model/load.js";
 
-function setup() {
+function setup(history = []) {
   const addReps = jest.fn();
   const view = renderHook(() => useSessionRunner({
-    history: [], freshMap: null, threeExpPriors: null,
+    history, freshMap: null, threeExpPriors: null,
     addReps, tindeqConnected: false,
     onSessionStart: () => {},
   }));
@@ -211,4 +213,49 @@ test("a start abandoned before any rep keeps the rating for the restart", () => 
   act(()=>view.result.current.handleAbort());
   expect(view.result.current.phase).toBe('idle');
   expect(view.result.current.config).toMatchObject({cooked:5,adjustLoadForFatigue:true});
+});
+
+test.each(['plannedLoadByHand', 'ladderLoadByHand'])('Start never fills in an absent hand on a %s selection', key => {
+  const history = [{ grip: 'Micro', hand: 'L', date: '2026-02-02', session_id: 's1', set_num: 1,
+    rep_num: 1, target_duration: 45, actual_time_s: 45, avg_force_kg: 20, failure_valid: true }];
+  const { view, addReps } = setup(history);
+  const selected = { load_by_hand: { R: 15 } };
+  act(() => view.result.current.startSession({ ...cfg, [key]: selected.load_by_hand,
+    decision: { grip: 'Micro', selected } }));
+  expect(view.result.current.refWeights.L).toBeNull();
+  act(() => view.result.current.handleRepDone({ actualTime: 40, manualLoadKg: 12 }));
+  const [row] = addReps.mock.calls[0][0];
+  expect(row.manual_load_kg).toBe(12);
+  expect(row.force_recording.decision.applied_load_by_hand).toEqual({ R: 15 });
+  expect(row.force_recording.session_prescription.load_kg).toBe(0);
+});
+
+test.each(['plannedLoadByHand', 'ladderLoadByHand'])('a %s above the ceiling cannot leak into the workout, log or adjusted dose', key => {
+  const history = [peakMeasurementRecord({
+    stats: { actualTime: 3, avgForce: 19, peakForce: 20, failureValid: true },
+    hand: 'L', round: 1, grip: 'Micro', sessionId: 'peak', date: today(), startedAt: new Date().toISOString(),
+    firstHand: 'L', source: 'warmup',
+  })];
+  const { view, addReps } = setup(history);
+  const selected = { load_by_hand: { L: 23 } };
+  act(() => view.result.current.startSession({ ...cfg, [key]: selected.load_by_hand,
+    cooked: 8, adjustLoadForFatigue: true, decision: { grip: 'Micro', selected } }));
+  expect(view.result.current.refWeights.L).toBeCloseTo(15.2);
+  expect(view.result.current.config[key]).toEqual({ L: 19 });
+  act(() => view.result.current.handleRepDone({ actualTime: 40, manualLoadKg: 22 }));
+  const [row] = addReps.mock.calls[0][0];
+  expect(row.manual_load_kg).toBe(22);
+  expect(row.force_recording.decision).toMatchObject({ selected: { load_by_hand: { L: 19 } },
+    base_load_by_hand: { L: 19 }, applied_load_by_hand: { L: 15.2 } });
+  expect(row.force_recording.session_prescription.load_kg).toBe(15.2);
+});
+
+test.each(['day', 'hand', 'grip', 'history'])('a stale %s on the pending plan blocks Start before changing session state', field => {
+  const history = [];
+  const { view } = setup(history);
+  const plan = { targetTime: 45 };
+  const pending = { plan, history, day: today(), grip: cfg.grip, hand: cfg.hand };
+  const changed = { history: [...history], day: '2000-01-01', grip: 'Crusher', hand: 'R' };
+  act(() => { expect(view.result.current.startSession(cfg, { ...pending, [field]: changed[field] })).toBe(false); });
+  expect(view.result.current.phase).toBe('idle');
 });

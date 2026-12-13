@@ -29,6 +29,8 @@ export function recordedRedoAttempts(rep) {
   const activity = redo_attempts.length ? last_attempt_activity : stored;
   return [...redo_attempts, {
     actualTime: rep.actual_time_s, avgForce: rep.avg_force_kg, peakForce: rep.peak_force_kg,
+    // A retry can change the load. Keep each attempt's own setting with it.
+    manualLoadKg: rep.manual_load_kg, prescribedLoadKg: rep.prescribed_load_kg, loadProvenance: rep.load_provenance,
     failureValid: rep.failure_valid, endReason: rep.end_reason,
     forceRecording: { ...recording, ...(activity ? { activity } : {}) },
   }];

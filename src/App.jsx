@@ -283,7 +283,7 @@ export default function App() {
   const {
     history,
     potentiationHistory,
-    allHistory,
+    allHistory, editableHistory,
     historySynced,
     persistenceStatus, retryPersistence,
     freshMap, threeExpPriors,
@@ -778,7 +778,8 @@ export default function App() {
           still lives in this tab's climbing pill.) */}
       {tab === 4 && (
         <HistoryView
-          history={history}
+          history={editableHistory ?? history}
+          trainingHistory={history}
           freshMap={freshMap}
           threeExpPriors={threeExpPriors}
           onBwSave={saveBW}

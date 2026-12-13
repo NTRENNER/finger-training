@@ -24,7 +24,7 @@ export const PILOT_TARGET_S = {
   endurance: 220,
 };
 
-// Each session on a grip takes the next step, repeating the cycle as needed.
+// Each new local training day on a grip takes the next step. Repeats share it.
 // The primary grip runs the 8-step cycle; the others run its first 4 steps.
 export const EMPHASIS_CYCLES = {
   long: {
