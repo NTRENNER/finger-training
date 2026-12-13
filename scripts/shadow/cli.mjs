@@ -8,7 +8,7 @@ import { report } from './report.mjs';
 import { CONTROLS } from './curves.mjs';
 import { scoreForecasts } from './forecasts.mjs';
 
-const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] [--control fixed_shape|challenger|established]'
+const usage = 'Usage: node scripts/shadow/cli.mjs replay EXPORT [--single-athlete] [--control fixed_shape|challenger|established|unanchored|anchored_challenger]'
   + ' | stability EXPORT YYYY-MM-DD | forecasts EXPORT [--single-athlete]';
 
 function main([action, file, ...args]) {

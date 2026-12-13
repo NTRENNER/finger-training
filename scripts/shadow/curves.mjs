@@ -2,6 +2,9 @@
 // adjustment and latest-opener anchor as v4. Only the grip prior differs.
 // The challenger controls are the app's background experiment
 // (established-recent-v2), built as predictionTracking builds it.
+// The anchor controls change only v4's latest-opener rescaling: unanchored
+// is v4's own fit at scale 1, anchored_challenger is the challenger rescaled
+// through the same opener v4 anchors to.
 import { buildThreeExpPriors, CURVE_MODEL_VERSION, POPULATION_SHAPE_AMPS,
   predForceThreeExp, THREE_EXP_TAUS } from '../../src/model/threeExp.js';
 import { curveFitReps, effectiveLoad } from '../../src/model/load.js';
@@ -10,7 +13,7 @@ import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js
 import { buildAdaptiveCapacity } from '../../src/model/adaptiveCapacityExperiment.js';
 import { adaptiveShadowForce } from '../../src/model/adaptivePrediction.js';
 
-export const CONTROLS = ['fixed_shape', 'challenger', 'established'];
+export const CONTROLS = ['fixed_shape', 'challenger', 'established', 'unanchored', 'anchored_challenger'];
 
 const positive = x => Number.isFinite(x) && x > 0;
 const validDay = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s)
@@ -68,20 +71,34 @@ export function makeDay(history, date, { control: arm = 'fixed_shape' } = {}) {
   const freshMap = buildFreshLoadMap(training);
   const v4 = buildThreeExpPriors(training);
   const control = arm === 'fixed_shape' ? fixedShapePriors(training, v4) : null;
-  function snapshot(grip, hand, priors) {
+  function fit(grip, hand, priors) {
     if (!priors.has(grip)) return null;
     // A fixed probe asks for the full curve. The measured duration is never
     // supplied during fitting. Cold-start fallbacks have no curve to score.
-    const curve = prescription(training, hand, grip, 70, {
+    const p = prescription(training, hand, grip, 70, {
       referenceDate: date, captureCurve: true, freshMap, threeExpPriors: priors,
-    })?.curveSnapshot;
+    });
+    const curve = p?.curveSnapshot;
     if (!curve || !positive(curve.scale) || !curve.amps.every(a => Number.isFinite(a) && a >= 0)) return null;
-    return Object.freeze({ ...curve, amps: Object.freeze([...curve.amps]), taus: Object.freeze([...THREE_EXP_TAUS]) });
+    return { anchor: p.anchor, curve: Object.freeze({ ...curve, amps: Object.freeze([...curve.amps]), taus: Object.freeze([...THREE_EXP_TAUS]) }) };
   }
-  return (grip, hand) => Object.freeze({
-    v4: snapshot(grip, hand, v4),
-    control: control ? snapshot(grip, hand, control) : challengerCurve(training, grip, hand, date, arm),
-  });
+  // Without an anchor opener v4 keeps scale 1, and so does the challenger.
+  function anchored(base, anchor) {
+    if (!base || !anchor) return base;
+    const at = forceAt(base, anchor.T);
+    if (!positive(at) || !positive(anchor.F)) return base;
+    return Object.freeze({ ...base, forces: Object.freeze(base.forces.map(f => f * anchor.F / at)) });
+  }
+  function controlCurve(grip, hand, own) {
+    if (control) return fit(grip, hand, control)?.curve ?? null;
+    if (arm === 'unanchored') return own && Object.freeze({ ...own.curve, scale: 1 });
+    if (arm === 'anchored_challenger') return own && anchored(challengerCurve(training, grip, hand, date, 'challenger'), own.anchor);
+    return challengerCurve(training, grip, hand, date, arm);
+  }
+  return (grip, hand) => {
+    const own = fit(grip, hand, v4);
+    return Object.freeze({ v4: own?.curve ?? null, control: controlCurve(grip, hand, own) });
+  };
 }
 
 export function makeForecast(history, date, grip, hand) {

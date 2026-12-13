@@ -127,3 +127,31 @@ test('the challenger controls match the curve the app freezes for established-re
   assert.equal(makeDay(history.filter(r => r.date < '2026-12-04'), day, { control: 'challenger' })('Micro', 'L').control, null);
   assert.throws(() => makeDay(history, day, { control: 'other' }), /Unknown control/);
 });
+
+test('the anchor controls change only the latest-opener rescaling', () => {
+  const history = [[1, 20, 24], [2, 45, 19], [3, 70, 16], [4, 110, 13], [6, 150, 11], [7, 200, 9.5], [9, 60, 17.5]]
+    .flatMap(([i, s, kg]) => [opener(i, 'L', s, kg), opener(i, 'R', s * 1.1, kg * 0.95)]);
+  const forecast = arm => makeDay(history, day, { control: arm })('Micro', 'L');
+  const { v4, control: unanchored } = forecast('unanchored');
+  assert.notEqual(v4.scale, 1);
+  assert.deepEqual(unanchored, { ...v4, scale: 1 });
+  const challenger = forecast('challenger').control, anchored = forecast('anchored_challenger');
+  assert.deepEqual(anchored.v4, v4);
+  // The newest opener (December 9, 60 s at 17.5 kg) anchors both curves.
+  assert.ok(Math.abs(forceAt(v4, 60) - 17.5) < 1e-10);
+  assert.ok(Math.abs(forceAt(anchored.control, 60) - 17.5) < 1e-10);
+  const ratio = 17.5 / forceAt(challenger, 60);
+  assert.ok(Math.abs(ratio - 1) > 0.001);
+  for (const t of [5, 33, 70, 117.5, 220, 600]) {
+    assert.ok(Math.abs(forceAt(anchored.control, t) / forceAt(challenger, t) - ratio) < 1e-12);
+  }
+  assert.deepEqual([...anchored.control.times], [...challenger.times]);
+  assert.equal(anchored.control.duration_basis, challenger.duration_basis);
+  // With no opener in v4's 30-day lookback, neither curve is rescaled.
+  const late = '2027-01-20';
+  const old = makeDay(history, late, { control: 'anchored_challenger' })('Micro', 'L');
+  assert.equal(old.v4.scale, 1);
+  assert.ok(Array.isArray(old.control?.forces));
+  assert.deepEqual(old.control, makeDay(history, late, { control: 'challenger' })('Micro', 'L').control);
+  assert.deepEqual(makeDay(history, late, { control: 'unanchored' })('Micro', 'L').control, old.v4);
+});

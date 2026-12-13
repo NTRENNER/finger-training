@@ -77,7 +77,43 @@ The replay rebuilt 151 of 163 stored challenger curves to floating-point precisi
 | Share over 20% | 38.2% | 21.4% | 21.4% |
 | Mean absolute time error at comparable recorded loads, 138 holds | 44.7 s | 34.5 s | 34.6 s |
 
-Checked separately: the challenger's advantage was 5.2 to 10.2 points for each athlete and 5.3 to 9.1 with any one omitted, but 12.5 points in the first half of the period and 2.9 in the second. It came from short and mid holds, most of all on Micro (2 misses over 30% against 13). On Crusher both had 10 misses over 30%. In the endurance band it was worse for two of three athletes (3.4 and 3.6 points; 90th percentile 41% against 31%), and both curves predicted more force than was held on long holds. The band-harm check flags the athlete with 20 scored days, so the result is mixed: keep v4. The models differ in evidence selection, weighting and anchoring. After the pilot, test the latest-opener adjustment in isolation and check the long end separately.
+Checked separately: the challenger's advantage was 5.2 to 10.2 points for each athlete and 5.3 to 9.1 with any one omitted, but 12.5 points in the first half of the period and 2.9 in the second. It came from short and mid holds, most of all on Micro (2 misses over 30% against 13). On Crusher both had 10 misses over 30%. In the endurance band it was worse for two of three athletes (3.4 and 3.6 points; 90th percentile 41% against 31%), and both curves predicted more force than was held on long holds. The band-harm check flags the athlete with 20 scored days, so the result is mixed: keep v4. The models differ in evidence selection, weighting and anchoring. The latest-opener adjustment is tested in isolation below (see Anchor replay); check the long end separately.
+
+## Anchor replay
+
+v4 rescales its fitted curve so it passes through the most recent opening hold in the last 30 days. Two controls change only that step. `--control unanchored` is v4's own fit at scale 1. `--control anchored_challenger` is the challenger rescaled through the same opener v4 anchors to, compared with `--control challenger` on the same openers. When v4 has no opener to anchor to, neither curve is rescaled.
+
+Rule, set before scoring: the anchor helps a curve if it lowers mean error with no worse 90th percentile and no band harm above one point for an athlete with 20 scored days. It harms the curve if the reverse holds. Anything else is mixed. This history has been looked at before, so the result is exploratory, and any change still needs forward evidence.
+
+### First run, December 12, 2026
+
+Same pooled export as the challenger replay, through December 10.
+
+| Measure | v4 | v4 without anchor |
+|---|---:|---:|
+| Mean absolute percentage force error, 190 openers, five athletes, 58 athlete-days | 21.48% | 15.25% |
+| 90th percentile | 38.88% | 34.56% |
+| Share over 20% | 36.9% | 18.8% |
+| Mean absolute time error at comparable recorded loads, 156 holds | 51.6 s | 40.5 s |
+
+| Measure | Challenger | Challenger with anchor |
+|---|---:|---:|
+| Mean absolute percentage force error, 161 openers, three athletes, 49 athlete-days | 14.26% | 20.67% |
+| 90th percentile | 29.37% | 36.84% |
+| Share over 20% | 21.4% | 35.3% |
+| Mean absolute time error at comparable recorded loads, 138 holds | 34.5 s | 44.8 s |
+
+Checked separately: without the anchor, v4 was better for the three athletes with ten or more days (1.8 to 13.6 points) and slightly worse for two with two days each (1.4 and 1.9). It was 3.2 to 7.8 points better with any one athlete omitted, and 11.7 and 2.4 points better in the two halves of the period. Adding the anchor made the challenger worse for every athlete (4.2 to 10.4 points) and in both halves (12.1 and 2.1).
+
+The cost comes from carrying one hold's level to other durations. When the anchoring hold was in the same zone as the hold forecast, v4 scored about the same with and without it (15.6% and 15.0%, 38 openers). When it was in another zone, v4 scored 21.2% with it and 14.5% without (148 openers). The unanchored curve was better at every anchor age, including anchors 0–2 days old. Endurance is the exception in both models. On long holds, where every curve predicts more force than was held, the anchor lowered the error: v4 19.9% with it and 22.2% without, the challenger 14.2% with it and 15.6% without. For the athlete with 20 scored days, endurance was worse without the anchor, by 6.9 points for v4 and 3.7 for the challenger. By the rule both contrasts are therefore mixed: keep v4.
+
+On the same 161 openers, v4 without the anchor scored 13.53% and the challenger 14.26% (90th percentile 25.2% and 29.4%). The anchor accounts for nearly all of the gap between them. Evidence selection and weighting mattered mainly at the long end (endurance 18.1% against 15.6%).
+
+The stored advance forecasts agree. On the 142 fresh openers in the complete export, dividing out the stored scale lowered the app curve's error from 15.92% to 11.47% (90th percentile 37.1% to 24.6%). The challenger scored 12.07% on the same openers. The drop held for unversioned builds (23.0% to 15.4%) and for v1 (12.9% to 9.8%), and endurance was again worse without the anchor (13.3% to 14.8%). These forecasts came from v1 and earlier curves, not v4.
+
+Earlier anchor tests (scripts/anchor-backtest.md and later scratch re-tests) scored bounded loads, and every alternative came within about a point of the current anchor. The demonstrated floor and the caps absorb much of the anchor's effect there. This replay scores raw curves, which drive the forecasts, the chart and the curve award. Recheck bounded loads before changing anything.
+
+Post-pilot candidate: stop rescaling across zones, treat the long end separately, and confirm forward by putting v4 without the anchor in the challenger slot. v4 without the anchor has no other way to follow a change in strength, so a longer history may show it lagging.
 
 ## First historical run, December 12, 2026
 
