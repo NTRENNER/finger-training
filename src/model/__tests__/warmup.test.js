@@ -167,3 +167,44 @@ test('later reps of a session do not shape the warm-up curve', () => {
   expect(openersOnly).toHaveLength(3);
   expect(perfusion(sessions)).toEqual(openersOnly);
 });
+
+describe('manual warm-up evidence', () => {
+  const session = (hour, kg, times, grip = 'Crusher') => times.map((seconds, i) => ({
+    grip, hand: 'L', date: '2026-12-11', session_id: grip + hour,
+    session_started_at: `2026-12-11T${hour}:00:00Z`, set_num: 1, rep_num: i + 1,
+    target_duration: 160, actual_time_s: seconds, manual_load_kg: kg,
+    load_provenance: 'nominal_setting', failure_valid: true, end_reason: 'muscular_failure',
+  }));
+  const build = rows => generateWarmupProtocol({ history: rows, bodyWeightKg: 70 });
+
+  // A second session is still fatigued evidence even when the first session
+  // alone cannot supply a curve. Previously it unlocked an unregularized fit.
+  test.each([
+    ['one rep', session(11, 9, [160]), session(12, 9, [160])],
+    ['five reps', session(11, 10, [160, 100, 72, 56, 45]), session(12, 9, [163, 95, 68, 53, 42])],
+  ])('two same-hand sessions on one day cannot unlock Crusher with %s each', (_, first, second) => {
+    expect(build(first).ok).toBe(false);
+    expect(build([...first, ...second]).ok).toBe(false);
+    expect(build([...second, ...first]).ok).toBe(false);
+  });
+
+  test('insufficient Micro evidence keeps the warm-up on Crusher', () => {
+    const crusher = history.filter(r => r.grip === 'Crusher');
+    const plan = build([...crusher, ...session(11, 9, [160], 'Micro'), ...session(12, 9, [160], 'Micro')]);
+    expect(plan.ok).toBe(true);
+    expect(plan.availablePeakGrips).toEqual(['Crusher']);
+    expect(plan.steps.some(s => s.grip === 'Micro')).toBe(false);
+  });
+
+  test('fresh typed and accepted loads use the same prior as equivalent measured loads', () => {
+    const [left] = session(11, 9, [160]);
+    const right = { ...left, hand: 'R', load_provenance: 'prescription_only',
+      manual_load_kg: null, prescribed_load_kg: 9 };
+    const measured = [left, right].map(r => ({ ...r, load_provenance: 'measured_force',
+      manual_load_kg: null, avg_force_kg: 9 }));
+    const plan = build([left, right]);
+    expect(plan.ok).toBe(true);
+    expect(plan.steps).toEqual(build(measured).steps);
+    expect(plan.steps).toEqual(build([left, right, ...session(12, 20, [160])]).steps);
+  });
+});

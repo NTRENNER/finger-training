@@ -1,4 +1,4 @@
-import { isValidFailureRep, isNominalPrescriptionRep } from './forceRecording.js';
+import { isValidFailureRep } from './forceRecording.js';
 // ─────────────────────────────────────────────────────────────
 // ADAPTIVE WARM-UP PROTOCOL GENERATOR
 // ─────────────────────────────────────────────────────────────
@@ -59,7 +59,7 @@ import {
   buildThreeExpPriors,
   THREE_EXP_LAMBDA_DEFAULT,
 } from "./threeExp.js";
-import { effectiveLoad, SANE_MAX_KG, isSeedArtifactRep, curveFitReps } from "./load.js";
+import { effectiveLoad, SANE_MAX_KG, curveFitReps } from "./load.js";
 import { computePersonalRecoveryTaus } from "./recoveryFit.js";
 import { PHYS_MODEL_DEFAULT } from "./fatigue.js";
 
@@ -152,26 +152,15 @@ function restForGrip(baseRestSec, grip, personalTaus) {
   return Math.round(baseRestSec * scale);
 }
 
-// Fit per-grip three-exp amps from the user's failure history. Mirrors
-// the AnalysisView grip3xEstimates pattern: per-grip prior + adaptive
-// shrinkage.
-function fitGripAmps(history, grip, nominal = false) {
-  // Prefer measured capacity: the shared curve basis (curveFitReps), fresh
-  // openers only, like every capacity curve. Later reps and optional sets
-  // are fatigued and pulled the warm-up light (2026-12-12). Only the explicit
-  // fallback uses fresh manual load anchors; it is labeled as an estimate and
-  // never enters the real fit.
-  const rows = nominal
-    ? (history || []).filter(r => isNominalPrescriptionRep(r) && !r.force_recording?.session_protocol && !isSeedArtifactRep(r))
-    : curveFitReps(history || []);
+// Typed and accepted loads already enter the shared curve as fresh openers.
+// Never fill missing evidence with later sessions or fit without a grip prior.
+function fitGripAmps(rows, priors, grip) {
   const pts = rows
-    .filter(r => r.grip === grip && effectiveLoad(r) > 0 && r.actual_time_s > 0)
+    .filter(r => r.grip === grip)
     .map(r => ({ T: r.actual_time_s, F: effectiveLoad(r) }));
-  if (pts.length < 2) return null;
-  const priors = nominal ? null : buildThreeExpPriors(history);
-  const prior  = priors?.get?.(grip) ?? [0, 0, 0];
-  const hasPrior = (prior[0] + prior[1] + prior[2]) > 0;
-  const lambda = hasPrior ? THREE_EXP_LAMBDA_DEFAULT / Math.max(pts.length, 1) : 0;
+  const prior = priors.get(grip);
+  if (pts.length < 2 || !prior?.some(a => a > 0)) return null;
+  const lambda = THREE_EXP_LAMBDA_DEFAULT / pts.length;
   const amps = fitThreeExpAmps(pts, { prior, lambda });
   if (!amps || (amps[0] + amps[1] + amps[2]) <= 0) return null;
   return amps;
@@ -243,17 +232,16 @@ export function generateWarmupProtocol({ history, bodyWeightKg, mode = "boulder"
       reason: "Bodyweight not set. Go to Settings, enter your bodyweight, and come back.",
     };
   }
-  const measuredCrusher = fitGripAmps(history, "Crusher");
-  const crusherAmps = measuredCrusher || fitGripAmps(history, "Crusher", true);
+  const openers = curveFitReps(history || []);
+  const priors = buildThreeExpPriors(history || []);
+  const crusherAmps = fitGripAmps(openers, priors, "Crusher");
   if (!crusherAmps) {
     return {
       ok: false,
       reason: "Need Crusher curve data first. Run a few Crusher pulls to failure (across multiple durations) to seed the force curve.",
     };
   }
-  const measuredMicro = fitGripAmps(history, "Micro");
-  const microAmps = measuredMicro || fitGripAmps(history, "Micro", true);
-  const estimatedGrips = [!measuredCrusher && crusherAmps && "Crusher", !measuredMicro && microAmps && "Micro"].filter(Boolean);
+  const microAmps = fitGripAmps(openers, priors, "Micro");
 
   // Preserve the warmup ramp's existing reference: peaks from regular
   // training, falling back to the curve. Dedicated maximum tests are a
@@ -401,7 +389,7 @@ export function generateWarmupProtocol({ history, bodyWeightKg, mode = "boulder"
 
   return {
     ok: true,
-    estimatedGrips,
+    estimatedGrips: [], // No fallback estimates. All fitted grips use the shared curve.
     availablePeakGrips,
     mode,
     bodyWeightKg,
