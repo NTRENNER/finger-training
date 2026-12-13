@@ -115,6 +115,36 @@ Earlier anchor tests (scripts/anchor-backtest.md and later scratch re-tests) sco
 
 Post-pilot candidate: stop rescaling across zones, treat the long end separately, and confirm forward by putting v4 without the anchor in the challenger slot. v4 without the anchor has no other way to follow a change in strength, so a longer history may show it lagging.
 
+### Bounded loads
+
+`--bounded` scores the loads the app would recommend instead of the raw curves: each arm's load for the duration actually held, after the demonstrated-capacity floor, the peak cap, the endurance ceiling and the extrapolation floor. v4 uses `prescription()` itself. v4 without the anchor uses the same fit and the same bounds at scale 1. The challenger uses the bounds the app applies to its planned recommendation, including the revised floor. Ladder pins and session adjustments are outside this check. Timing is not scored in this mode.
+
+The earlier anchor backtest (scripts/anchor-backtest.md) scored prescriptions against the load used at rep 1. That load is usually the one the app recommended, which favours the anchor the app already had. Scoring at the held duration avoids that.
+
+Rule, set before scoring: the same as for raw curves.
+
+#### First run, December 12, 2026
+
+Same export. Bounded v4 matched `prescription()` on all 190 openers.
+
+| Bounded loads | v4 | v4 without anchor |
+|---|---:|---:|
+| Mean absolute percentage force error, 190 openers, five athletes, 58 athlete-days | 22.98% | 22.67% |
+| 90th percentile | 64.29% | 59.88% |
+| Share over 20% | 27.4% | 22.6% |
+
+| Bounded loads | Challenger | Challenger with anchor |
+|---|---:|---:|
+| Mean absolute percentage force error, 159 openers, three athletes, 48 athlete-days | 12.75% | 12.72% |
+| 90th percentile | 27.14% | 30.88% |
+| Share over 20% | 18.6% | 20.1% |
+
+The bounds absorb most of the anchor's effect. They moved v4's load on 89 of 190 openers, mostly upward. The floor set both loads on 47 openers, and 53 loads were identical with and without the anchor. Without the anchor, v4 was 0 to 0.6 points better with any one athlete omitted and in both halves (0.6 and 0.1). Per athlete the change ranged from 1.1 points better to 3.4 points worse, the worst for an athlete with two days. Short holds improved without the anchor (power 28.7% to 26.8%, power-strength 14.1% to 12.0%). Endurance got worse (27.3% to 31.0%, and 9.8 points for the athlete with 20 scored days). The result is mixed: keep v4. This agrees with the earlier bounded tests. For the challenger, adding the anchor left the mean unchanged, worsened the 90th percentile and helped endurance (15.3% to 11.2%). That is also mixed.
+
+On the same 159 openers, bounded v4 scored 14.27% and the bounded challenger 12.75% (90th percentile 35.0% and 27.1%). The challenger was better for every athlete but worse on endurance (15.3% against 11.5%, and 8.8 points for the athlete with 20 days). Bounding the loads shrinks the gap from 7 points on raw curves to 1.5.
+
+Where bounded loads miss: all 19 misses over 40% predicted too much force. The bounds raised 14 of them, and 10 were endurance holds. Eight were held more than 1.5 times longer than any earlier hold, where the extrapolation floor keeps the load up by design; those 12 openers averaged 72% error with or without the anchor. On endurance holds, bounding raised the error from 20.2% for the raw curve to 27.8% (weighted by hold). The demonstrated-capacity floor is optimistic by design: it never recommends less than was sustained before, so any day below an earlier best counts as a miss. Post-pilot lead: check that floor at the long end, together with the long-end shape.
+
 ## First historical run, December 12, 2026
 
 Based on v4 at 7f3636c and the rules above. The read-only extract covers six accounts through December 11, with identifiers replaced before analysis. Of 207 verified eligible openers, 196 had both curves, from five athletes over 59 athlete-days. Eleven had no prior training day for that grip and hand. The 126 paired legacy observations and eight manual timing checks were analyzed separately. The eligibility rules and day weighting differ from the earlier 423-opener roadmap comparison.

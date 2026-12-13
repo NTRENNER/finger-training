@@ -67,8 +67,8 @@ function support(points, date) {
 
 // Save all six planned bands before selecting the actual workout's band.
 // Same-day repetitions, the opposite hand today and all future rows are absent.
-function forecastsFor(prior, date, scopes, control) {
-  const predict = makeDay(prior, date, { control });
+function forecastsFor(prior, date, scopes, control, bounded) {
+  const predict = makeDay(prior, date, { control, bounded });
   const points = by(curveFitReps(prior), r => key(r.grip,r.hand));
   return scopes.map(({grip, hand}) => ({ grip, hand, ...predict(grip, hand),
     ...support(points.get(key(grip,hand)) ?? [], date) }));
@@ -140,11 +140,12 @@ function measure({ r, cohort }, f, athlete) {
   const kg = cohort === 'manual' ? r.manual_load_kg : r.avg_force_kg;
   const load = cohort === 'manual' ? kg : sane(r.prescribed_load_kg);
   if (cohort !== 'manual') {
-    const a = forceAt(f.v4,t), b = forceAt(f.control,t);
+    const { v4: a, control: b } = f.bounded ? f.bounded(t) : { v4: forceAt(f.v4,t), control: forceAt(f.control,t) };
     if (a == null || b == null) return { ...row, reason: 'unsupported_force' };
     row.force = { v4: a-kg, control: b-kg, measured: kg };
   }
-  if (!load) row.timeExclusion = 'no_recorded_plan';
+  if (f.bounded) row.timeExclusion = 'bounded_loads';
+  else if (!load) row.timeExclusion = 'no_recorded_plan';
   else if (Math.abs(kg-load) > load * SETTINGS.loadTolerance + 1e-10) row.timeExclusion = 'outside_load_tolerance';
   else {
     const a = timeAt(f.v4,load), b = timeAt(f.control,load);
@@ -155,7 +156,7 @@ function measure({ r, cohort }, f, athlete) {
 }
 
 // Internal observation data never leaves the aggregate-only CLI.
-export function observe(rows, { control } = {}) {
+export function observe(rows, { control, bounded = false } = {}) {
   const groups = partition(rows), observations = [], exclusions = {};
   for (const [athlete, group] of groups.entries()) {
     const history = clean(group, exclusions);
@@ -163,7 +164,7 @@ export function observe(rows, { control } = {}) {
     for (const [date, today] of by(history, r => r.date)) {
       const targets = eligible(today, exclusions);
       if (targets.length) {
-        const forecasts = forecastsFor(prior,date,targets.map(t => t.r),control);
+        const forecasts = forecastsFor(prior,date,targets.map(t => t.r),control,bounded);
         const index = new Map(forecasts.map(f => [key(f.grip,f.hand), f]));
         for (const item of targets) observations.push(measure(item,index.get(key(item.r.grip,item.r.hand)),athlete));
       }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeDay, makeForecast, forceAt, timeAt } from './curves.mjs';
+import { boundedCurveLoad, makeDay, makeForecast, forceAt, timeAt } from './curves.mjs';
 import { buildThreeExpPriors, POPULATION_SHAPE_AMPS, predForceThreeExp, THREE_EXP_TAUS } from '../../src/model/threeExp.js';
-import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
+import { buildFreshLoadMap, loadBounds, prescription } from '../../src/model/prescription.js';
 import { buildPredictionModels } from '../../src/model/predictionTracking.js';
-import { adaptiveShadowForce } from '../../src/model/adaptivePrediction.js';
+import { adaptiveShadowForce, buildAdaptiveShadow } from '../../src/model/adaptivePrediction.js';
 
 const day = '2026-12-12';
 function opener(i, hand, seconds, kg, extra = {}) {
@@ -154,4 +154,31 @@ test('the anchor controls change only the latest-opener rescaling', () => {
   assert.ok(Array.isArray(old.control?.forces));
   assert.deepEqual(old.control, makeDay(history, late, { control: 'challenger' })('Micro', 'L').control);
   assert.deepEqual(makeDay(history, late, { control: 'unanchored' })('Micro', 'L').control, old.v4);
+});
+
+test('bounded loads match the app: prescription() for v4, the planned recommendation for the challenger', () => {
+  const history = [[1, 20, 24], [2, 45, 19], [3, 70, 16], [4, 110, 13], [6, 150, 11], [7, 200, 9.5], [9, 60, 17.5]]
+    .flatMap(([i, s, kg]) => [opener(i, 'L', s, kg), opener(i, 'R', s * 1.1, kg * 0.95)]);
+  const opts = { referenceDate: day, threeExpPriors: buildThreeExpPriors(history), freshMap: buildFreshLoadMap(history) };
+  const day4 = arm => makeDay(history, day, { control: arm, bounded: true })('Micro', 'L');
+  const unanchored = day4('unanchored'), challenger = day4('challenger'), anchored = day4('anchored_challenger');
+  const raw = { u: [], c: [] };
+  for (const t of [8, 15, 45, 60, 117.5, 200, 330, 600]) {
+    const live = prescription(history, 'L', 'Micro', t, opts).value;
+    for (const d of [unanchored, challenger, anchored]) assert.equal(d.bounded(t).v4, live);
+    // The same bounds at the snapshot's scale reproduce prescription(); scale 1 drops only the anchor.
+    assert.ok(prescription(history, 'L', 'Micro', t, { ...opts, captureCurve: true }).curveSnapshot);
+    const { capValue } = loadBounds(history, 'L', 'Micro', t, { referenceDate: day,
+      capacityHistory: history.filter(r => r.set_num === 1) });
+    assert.equal(boundedCurveLoad(unanchored.v4, unanchored.v4.scale, t, capValue), live);
+    assert.equal(unanchored.bounded(t).control, boundedCurveLoad(unanchored.v4, 1, t, capValue));
+    const app = buildAdaptiveShadow(history, 'L', 'Micro', t, day);
+    assert.equal(challenger.bounded(t).control, t >= 12 ? app.planned_recommendation_kg : null);
+    raw.u.push(unanchored.bounded(t).control !== live);
+    raw.c.push(anchored.bounded(t).control !== challenger.bounded(t).control);
+  }
+  // Both anchor controls move some loads; the floor and caps hold others.
+  assert.ok(raw.u.some(Boolean) && raw.c.some(Boolean));
+  assert.throws(() => makeDay(history, day, { control: 'established', bounded: true }), /no bounded load/);
+  assert.equal(makeDay(history, day)('Micro', 'L').bounded, undefined);
 });

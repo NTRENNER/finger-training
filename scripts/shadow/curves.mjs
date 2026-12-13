@@ -9,9 +9,12 @@ import { buildThreeExpPriors, CURVE_MODEL_VERSION, POPULATION_SHAPE_AMPS,
   predForceThreeExp, THREE_EXP_TAUS } from '../../src/model/threeExp.js';
 import { curveFitReps, effectiveLoad } from '../../src/model/load.js';
 import { isPotentiationMeasurement } from '../../src/model/potentiationRfd.js';
-import { buildFreshLoadMap, prescription } from '../../src/model/prescription.js';
-import { buildAdaptiveCapacity } from '../../src/model/adaptiveCapacityExperiment.js';
+import { buildFreshLoadMap, EXTRAP_FLOOR_MULT, loadBounds, prescription } from '../../src/model/prescription.js';
+import { adaptiveFloorReplay, applyAdaptiveBounds, buildAdaptiveCapacity } from '../../src/model/adaptiveCapacityExperiment.js';
 import { adaptiveShadowForce } from '../../src/model/adaptivePrediction.js';
+import { comparableCapacityHistory } from '../../src/model/forceRecording.js';
+import { firstTrainingSessionRows } from '../../src/model/firstSessionEvidence.js';
+import { isFirstSetRep } from '../../src/model/load.js';
 
 export const CONTROLS = ['fixed_shape', 'challenger', 'established', 'unanchored', 'anchored_challenger'];
 
@@ -56,8 +59,19 @@ function challengerCurve(training, grip, hand, date, control) {
     : { ...shared, times: Object.freeze([...model.times]), forces: Object.freeze([...model.forces]) });
 }
 
-export function makeDay(history, date, { control: arm = 'fixed_shape' } = {}) {
+// The curve's own load at one duration, bounded as prescription() bounds it.
+// With the snapshot's scale this reproduces prescription().value exactly.
+export function boundedCurveLoad(curve, scale, seconds, capValue) {
+  const raw = Math.round(predForceThreeExp(curve.amps, seconds) * scale * 10) / 10;
+  const edge = curve.max_duration_s * EXTRAP_FLOOR_MULT;
+  const floor = curve.max_duration_s > 0 && seconds > edge
+    ? Math.round(predForceThreeExp(curve.amps, edge) * scale * 10) / 10 : null;
+  return capValue(floor > 0 ? Math.max(raw, floor) : raw);
+}
+
+export function makeDay(history, date, { control: arm = 'fixed_shape', bounded = false } = {}) {
   if (!CONTROLS.includes(arm)) throw new Error('Unknown control.');
+  if (bounded && arm === 'established') throw new Error('The established curve has no bounded load.');
   if (CURVE_MODEL_VERSION !== 4) throw new Error('This experiment requires curve v4.');
   if (!validDay(date)) throw new Error('Expected a valid YYYY-MM-DD forecast date.');
   const training = history.filter(r => validDay(r?.date) && r.date < date && !isPotentiationMeasurement(r));
@@ -95,9 +109,45 @@ export function makeDay(history, date, { control: arm = 'fixed_shape' } = {}) {
     if (arm === 'anchored_challenger') return own && anchored(challengerCurve(training, grip, hand, date, 'challenger'), own.anchor);
     return challengerCurve(training, grip, hand, date, arm);
   }
+  // Bounded loads, only on request. v4 is prescription() itself.
+  const capacityHistory = bounded ? comparableCapacityHistory(firstTrainingSessionRows(training)
+    .filter(r => isFirstSetRep(r) && r.date < date)) : null;
+  const replays = new Map();
+  function challengerLoad(grip, hand, seconds, anchor) {
+    // Match adaptivePrediction.buildAdaptiveShadow's planned recommendation.
+    if (!(seconds >= 12 && seconds <= 600)) return null;
+    let model = null;
+    try { model = buildAdaptiveCapacity(training, hand, grip, date); } catch { return null; }
+    if (!model) return null;
+    let ratio = 1;
+    if (anchor) {
+      const at = model.forceAt(anchor.T);
+      if (positive(at) && positive(anchor.F)) ratio = anchor.F / at;
+    }
+    const bounds = loadBounds(comparableCapacityHistory(training), hand, grip, seconds, { referenceDate: date });
+    const cache = replays.get(grip + hand) ?? new Map();
+    replays.set(grip + hand, cache);
+    const revision = adaptiveFloorReplay(training, hand, grip, seconds, date, bounds.floorKg, cache);
+    const raw = Math.round(model.forceAt(Math.min(seconds, model.maxDuration * EXTRAP_FLOOR_MULT)) * ratio * 10) / 10;
+    return applyAdaptiveBounds(raw, bounds, revision.floor);
+  }
+  function boundedLoads(grip, hand, own, seconds) {
+    if (!own) return { v4: null, control: null };
+    const value = p => positive(p?.value) && p.curveSnapshot ? p.value : null;
+    const opts = { referenceDate: date, captureCurve: true, freshMap };
+    const v4Load = value(prescription(training, hand, grip, seconds, { ...opts, threeExpPriors: v4 }));
+    let controlLoad = null;
+    if (control) controlLoad = value(prescription(training, hand, grip, seconds, { ...opts, threeExpPriors: control }));
+    else if (arm === 'unanchored') {
+      const { capValue } = loadBounds(training, hand, grip, seconds, { referenceDate: date, capacityHistory });
+      controlLoad = boundedCurveLoad(own.curve, 1, seconds, capValue);
+    } else controlLoad = challengerLoad(grip, hand, seconds, arm === 'anchored_challenger' ? own.anchor : null);
+    return { v4: v4Load, control: positive(controlLoad) ? controlLoad : null };
+  }
   return (grip, hand) => {
     const own = fit(grip, hand, v4);
-    return Object.freeze({ v4: own?.curve ?? null, control: controlCurve(grip, hand, own) });
+    return Object.freeze({ v4: own?.curve ?? null, control: controlCurve(grip, hand, own),
+      ...(bounded ? { bounded: seconds => boundedLoads(grip, hand, own, seconds) } : {}) });
   };
 }
 

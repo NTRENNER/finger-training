@@ -135,9 +135,9 @@ function describe(rows) {
   };
 }
 
-export function report({ athletes, exclusions, observations }, mode = 'historical_replay', control = null) {
+export function report({ athletes, exclusions, observations }, mode = 'historical_replay', control = null, bounded = false) {
   const cohort = k => observations.filter(r => r.cohort === k);
-  return { version: VERSION, mode, ...(control ? { control } : {}), athletes, exclusions,
+  return { version: VERSION, mode, ...(control ? { control } : {}), ...(bounded ? { bounded } : {}), athletes, exclusions,
     verified:describe(cohort('verified')),
     ...(mode === 'historical_replay' ? { legacyDiagnostic:describe(cohort('legacy')),
       manualNominalDiagnostic:timing(cohort('manual')) } : {}) };
